@@ -1,6 +1,6 @@
 # QUICK_START_LLM_STACK.md
 
-> **场景**：LM Studio 已在 `http://169.254.154.148:1234` 打开 Local Server，模型为 `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs`。
+> **场景**：LM Studio 已在 `http://192.0.2.148:1234` 打开 Local Server，模型为 `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs`。
 > **目标**：用 pasAgent v3 工具链与这个后端交互，覆盖纯对话、工具调用、MCP 客户端、GUI 四条路径。
 > **文档版本**：v1.0
 > **最后更新**：2026-09-17
@@ -13,7 +13,7 @@
 
 | 项 | 值 |
 |---|---|
-| 后端地址 | `http://169.254.154.148:1234/v1` |
+| 后端地址 | `http://192.0.2.148:1234/v1` |
 | 后端模型 ID | `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs` |
 | 是否 VLM | ❌ **不是**（不加 `--vision`） |
 | 是否支持 tool_calls | ✅ 支持（Nemotron 系列原生支持 Function Calling） |
@@ -23,7 +23,7 @@
 
 下文用 `<DIST>` 表示你解压预编译包的目录：
 
-- **Windows**：例如 `C:\Temp\temp2`
+- **Windows**：例如 `<temp>\temp2`
 - **Linux**：例如 `/opt/lingofuse`
 
 **所有 EXE / DLL 必须放在同一目录**，或在 `PATH` 中能找到 `LingoFuse64.dll` / `liblingofuse.so`。
@@ -33,13 +33,13 @@
 **Windows（PowerShell）**：
 
 ```powershell
-curl.exe http://169.254.154.148:1234/v1/models
+curl.exe http://192.0.2.148:1234/v1/models
 ```
 
 **Linux（Shell）**：
 
 ```bash
-curl http://169.254.154.148:1234/v1/models
+curl http://192.0.2.148:1234/v1/models
 ```
 
 返回的 `data[].id` 里**必须**能找到 `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs`。如果没有，先修 LM Studio，再往下走。
@@ -75,7 +75,7 @@ curl http://169.254.154.148:1234/v1/models
 ```powershell
 cd <DIST>
 .\llm_proxy.exe `
-  --backend-url http://169.254.154.148:1234/v1 `
+  --backend-url http://192.0.2.148:1234/v1 `
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
   --backend-key lm-studio `
   --log-level INFO
@@ -86,7 +86,7 @@ cd <DIST>
 ```bash
 cd /opt/lingofuse
 ./llm_proxy \
-  --backend-url http://169.254.154.148:1234/v1 \
+  --backend-url http://192.0.2.148:1234/v1 \
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
   --backend-key lm-studio \
   --log-level INFO
@@ -194,7 +194,7 @@ cd /opt/lingofuse
 ```powershell
 cd <DIST>
 .\llm_proxy_tool.exe `
-  --backend-url http://169.254.154.148:1234/v1 `
+  --backend-url http://192.0.2.148:1234/v1 `
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
   --backend-key lm-studio `
   --mcp-reg-agent-app llm_proxy_agent `
@@ -207,7 +207,7 @@ cd <DIST>
 ```bash
 cd /opt/lingofuse
 ./llm_proxy_tool \
-  --backend-url http://169.254.154.148:1234/v1 \
+  --backend-url http://192.0.2.148:1234/v1 \
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
   --backend-key lm-studio \
   --mcp-reg-agent-app llm_proxy_agent \
@@ -469,7 +469,7 @@ cd <DIST>; .\pascal_agent_api.exe
 
 # 窗口 3
 cd <DIST>; .\llm_proxy_tool.exe `
-  --backend-url http://169.254.154.148:1234/v1 `
+  --backend-url http://192.0.2.148:1234/v1 `
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
   --log-level DEBUG
 
@@ -488,7 +488,7 @@ cd /opt/lingofuse && ./pascal_agent_api
 
 # 终端 3
 cd /opt/lingofuse && ./llm_proxy_tool \
-  --backend-url http://169.254.154.148:1234/v1 \
+  --backend-url http://192.0.2.148:1234/v1 \
   --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
   --log-level DEBUG
 

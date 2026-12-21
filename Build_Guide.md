@@ -70,19 +70,19 @@ lazbuild --version
 
 **如何把 Lazarus 加入系统 PATH**：
 
-1. 找到 Lazarus 的安装目录（默认通常是 `C:\Lazarus`，也可能是 `D:\Lazarus` 或其他自定义位置）。
+1. 找到 Lazarus 的安装目录（默认通常是 `<Lazarus>`，也可能是 `<Lazarus>` 或其他自定义位置）。
 2. 确认 `lazbuild.exe` 的完整路径。典型位置：
-   - `C:\Lazarus\lazbuild.exe`
-   - `D:\Lazarus\lazbuild.exe`
+   - `<Lazarus>\lazbuild.exe`
+   - `<Lazarus>\lazbuild.exe`
 3. **方式 A：永久加入系统 PATH（推荐）**
    - 按 `Win + R` → 输入 `sysdm.cpl` → 回车
    - 「高级」标签页 → 「环境变量」按钮
-   - 在「系统变量」或「用户变量」中找到 `Path` → 双击 → 「新建」→ 粘贴 Lazarus 的安装目录（例如 `C:\Lazarus`）→ 确定
+   - 在「系统变量」或「用户变量」中找到 `Path` → 双击 → 「新建」→ 粘贴 Lazarus 的安装目录（例如 `<Lazarus>`）→ 确定
    - **关闭所有已打开的命令行窗口**，重新开一个 PowerShell，再执行 `lazbuild --version` 验证
 4. **方式 B：临时加入当前会话（仅本窗口有效）**
 
    ```powershell
-   $env:PATH = "C:\Lazarus;$env:PATH"
+   $env:PATH = "<workspace>"
    lazbuild --version
    ```
 
@@ -116,7 +116,7 @@ flowchart LR
 
 ### 1.5 源代码目录结构
 
-本项目根目录（假设为 `D:\LingoFuse-pasAgent-v3`）的实际布局如下：
+本项目根目录（假设为 `<lingofuse-root>`）的实际布局如下：
 
 - `LingoFuse-pasAgent-v3/` — 仓库根目录
 - `LingoFuse-pasAgent-v3/readme.md`
@@ -223,7 +223,7 @@ flowchart TB
 **在 `src` 目录打开 PowerShell，依次执行**：
 
 ```powershell
-cd D:\LingoFuse-pasAgent-v3\src
+cd <lingofuse-root>\src
 
 # 0. 确认 lazbuild 在 PATH 中（Pascal 编译前置）
 lazbuild --version
@@ -260,7 +260,7 @@ pip install pyinstaller
 打开 PowerShell，进入 `src` 目录：
 
 ```powershell
-cd D:\LingoFuse-pasAgent-v3\src
+cd <lingofuse-root>\src
 pip install -r requirements.txt
 pip install pyinstaller
 ```
@@ -422,7 +422,7 @@ uses
 - **命令行（需要 `lazbuild` 在 PATH 中）**：
 
   ```cmd
-  cd D:\LingoFuse-pasAgent-v3\src
+  cd <lingofuse-root>\src
   lazbuild.exe -B .\llm_tool_v3.lpi
   ```
 
@@ -502,7 +502,7 @@ git clone --recursive https://github.com/PassByYou888/LingoFuse.git
    - **Windows（永久）**：系统属性 → 环境变量 → 编辑 `Path`，添加该目录。
    - **Windows（临时）**：
      ```powershell
-     $env:PATH = "D:\LingoFuse\Binary;$env:PATH"
+     $env:PATH = "<lingofuse-root>\Binary;$env:PATH"
      ```
    - **Linux/macOS**：
      ```bash
