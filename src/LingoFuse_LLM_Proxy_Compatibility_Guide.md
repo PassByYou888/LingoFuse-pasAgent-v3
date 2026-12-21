@@ -160,7 +160,7 @@ flowchart LR
 | **Rapid-MLX** | Apple Silicon 专用 | ❌ | [github.com/cline/cline](https://github.com/cline/cline) |
 | **Dify 本地部署** | 有 OpenAI 兼容端点 | ✅ | [dify.ai](https://dify.ai) |
 | **LLM-Proxy (Nayjest)** | 有 OpenAI 兼容端点 | ❌ | [github.com/Nayjest/LLM-Proxy](https://github.com/Nayjest/LLM-Proxy) |
-| **Fake OpenAI Server** | 嵌入 / 重排序 | — | [github.com/fake-openai-server](https://github.com) |
+| **Fake OpenAI Server** | 嵌入 / 重排序 | — | [github.com/fake-openai-server](https://github.com/PassByYou888) |
 | **Furiosa-LLM** | 有 OpenAI 兼容端点 | ❌ | [developer.furiosa.ai](https://developer.furiosa.ai) |
 | **Xinference** | 有 OpenAI 兼容端点 | ✅ | [github.com/xorbitsai/inference](https://github.com/xorbitsai/inference) |
 | **MLX-VLM** | Apple Silicon 多模态 | ✅ | [github.com/Blaizzy/mlx-vlm](https://github.com/Blaizzy/mlx-vlm) |
@@ -187,20 +187,20 @@ flowchart LR
 | **AISIX** | 云服务 | [aisix.ai](https://aisix.ai) |
 | **Higress** | Go | [github.com/alibaba/higress](https://github.com/alibaba/higress) |
 | **LLM0 Gateway** | — | [github.com/llm0](https://github.com/llm0) |
-| **freellmapi-proxy** | — | [github.com/freellmapi](https://github.com) |
-| **ProxyGateLLM** | — | [github.com/proxygategate](https://github.com) |
-| **neurogate** | — | [github.com/neurogate](https://github.com) |
-| **Brick** | — | [github.com/brick-ai](https://github.com) |
-| **venagate** | TypeScript | [github.com/venagate](https://github.com) |
-| **CLIProxyAPI** | — | [github.com/cliproxyapi](https://github.com) |
-| **gptoss-proxy** | JavaScript | [github.com/gptoss-proxy](https://github.com) |
+| **freellmapi-proxy** | — | [github.com/freellmapi](https://github.com/PassByYou888) |
+| **ProxyGateLLM** | — | [github.com/proxygategate](https://github.com/PassByYou888) |
+| **neurogate** | — | [github.com/neurogate](https://github.com/PassByYou888) |
+| **Brick** | — | [github.com/brick-ai](https://github.com/PassByYou888) |
+| **venagate** | TypeScript | [github.com/venagate](https://github.com/PassByYou888) |
+| **CLIProxyAPI** | — | [github.com/cliproxyapi](https://github.com/PassByYou888) |
+| **gptoss-proxy** | JavaScript | [github.com/gptoss-proxy](https://github.com/PassByYou888) |
 | **Kong AI Gateway** | Lua | [konghq.com](https://konghq.com) |
 | **APIClaw** | — | [apiclaw.io](https://apiclaw.io) |
 | **A3M Router** | Node.js | [npmjs.com/package/adaptive-memory-multi-model-router](https://www.npmjs.com/package/adaptive-memory-multi-model-router) |
 | **LateDev Router** | Node.js | [npmjs.com/package/ldrouter](https://www.npmjs.com/package/ldrouter) |
 | **OrcaRouter** | 云服务 | [docs.orcarouter.ai](https://docs.orcarouter.ai) |
 | **FreeRouter Gateway** | Node.js | [npmjs.com/@freerouter/gateway](https://www.npmjs.com/package/@freerouter/gateway) |
-| **EURouter** | — | [github.com/eurouter](https://github.com) |
+| **EURouter** | — | [github.com/eurouter](https://github.com/PassByYou888) |
 | **JAiRouter** | Java | [github.com/Lincoln-cn/JAiRouter](https://github.com/Lincoln-cn/JAiRouter) |
 | **freeport** | Node.js | [socket.dev/npm/package/@reallyartificial/freeport](https://socket.dev/npm/package/@reallyartificial/freeport) |
 | **ai-api-gateway** | Node.js | [npmjs.com/package/ai-api-gateway](https://www.npmjs.com/package/ai-api-gateway) |
@@ -219,7 +219,7 @@ flowchart LR
 | **Ollama Cloud** | 400+ 模型，云端 GPU | [ollama.com/cloud](https://ollama.com/cloud) |
 | **Kluster AI** | 有免费额度 | [kluster.ai](https://www.kluster.ai) |
 | **Free-The-Ai** | 50+ 模型，免费 | [free-the-ai.com](https://free-the-ai.com) |
-| **FreeLLMAPI** | 14 家平台免费额度聚合 | [github.com/FreeLLMAPI](https://github.com) |
+| **FreeLLMAPI** | 14 家平台免费额度聚合 | [github.com/FreeLLMAPI](https://github.com/PassByYou888) |
 | **proaiapi.tech** | 企业级首选 | [proaiapi.tech](https://proaiapi.tech) |
 | **n1n.ai** | 企业级专线 | [n1n.ai](https://n1n.ai) |
 | **PoloAPI** | 老牌，折扣力度大 | [poloapi.com](https://poloapi.com) |
@@ -261,11 +261,11 @@ flowchart LR
 | **RWKV Runner** | 桌面 | ❌ | [github.com/josStorer/RWKV-Runner](https://github.com/josStorer/RWKV-Runner) |
 | **ChatQT** | Linux (Flatpak) | ❌ | [flathub.org](https://flathub.org) |
 | **Sigma Oasis** | macOS / Windows / Linux | ❌ | [sigmaoasis.ai](https://sigmaoasis.ai) |
-| **local-chat** | 跨平台 | ✅ | [github.com/local-chat](https://github.com) |
+| **local-chat** | 跨平台 | ✅ | [github.com/local-chat](https://github.com/PassByYou888) |
 | **Delta** | 离线优先 | ❌ | [delta.chat](https://delta.chat) |
 | **AI Server Studio** | 桌面 | ✅ | [aiserverstudio.com](https://aiserverstudio.com) |
 | **Atomic Chat** | 跨平台 | ✅ | [everydev.ai](https://www.everydev.ai) |
-| **openchat-llm** | Windows 预览 | ❌ | [github.com/openchat-llm](https://github.com) |
+| **openchat-llm** | Windows 预览 | ❌ | [github.com/openchat-llm](https://github.com/PassByYou888) |
 | **AQBot** | 跨平台 | ✅ | [aqbot.ai](https://aqbot.ai) |
 | **Fello** | macOS / Windows / Linux | ❌ | [npmjs.com/@zythum02/fello-server](https://www.npmjs.com/package/@zythum02/fello-server) |
 | **Chatbox** | Windows / macOS / Linux | ✅ | [chatboxai.app](https://chatboxai.app) |
@@ -290,7 +290,7 @@ flowchart LR
 | **Hollama** | 轻量 Ollama 前端 | [github.com/fmaclen/hollama](https://github.com/fmaclen/hollama) |
 | **Lite WebUI** | 浏览器本地运行 | [github.com/AXERA-TECH/lite_webui](https://github.com/AXERA-TECH/lite_webui) |
 | **llampart** | llama-server 专用 | [github.com/mchowy-troll/llampart](https://github.com/mchowy-troll/llampart) |
-| **AuraPro UI** | 可扩展离线平台 | [github.com/aurapro](https://github.com) |
+| **AuraPro UI** | 可扩展离线平台 | [github.com/aurapro](https://github.com/PassByYou888) |
 | **Chat UI** | TypeScript/SvelteKit | [github.com/huggingface/chat-ui](https://github.com/huggingface/chat-ui) |
 | **BetterChatGPT** | 增强版 ChatGPT | [github.com/ztjhz/BetterChatGPT](https://github.com/ztjhz/BetterChatGPT) |
 | **TypingMind** | 商业级聊天 UI | [typingmind.com](https://www.typingmind.com) |
@@ -318,7 +318,7 @@ flowchart LR
 | **Xinference** | `/v1/embeddings` + `/v1/rerank` | [github.com/xorbitsai/inference](https://github.com/xorbitsai/inference) |
 | **Furiosa-LLM** | `/v1/embeddings` + `/v1/rerank` | [developer.furiosa.ai](https://developer.furiosa.ai) |
 | **vLLM（嵌入/重排序）** | `/v1/embeddings` + `/v1/rerank` | [github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) |
-| **api-embedding** | `/v1/embeddings` | [github.com/api-embedding](https://github.com) |
+| **api-embedding** | `/v1/embeddings` | [github.com/api-embedding](https://github.com/PassByYou888) |
 | **jina-embeddings-v4 server** | `/v1/embeddings` | [github.com/jina-ai](https://github.com/jina-ai) |
 
 ### 8.2 TTS / STT
@@ -328,15 +328,15 @@ flowchart LR
 | **Speaches** | `/v1/audio/transcriptions` + `/v1/audio/speech` | [github.com/speaches-ai/speaches](https://github.com/speaches-ai/speaches) |
 | **VoiceStudio** | `/v1/audio/*` | [github.com/debpalash/VoiceStudio](https://github.com/debpalash/VoiceStudio) |
 | **kokoro-fastapi** | `/v1/audio/speech` | [github.com/remsky/Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) |
-| **tts-server** | `/v1/audio/speech` | [github.com/tts-server](https://github.com) |
-| **omnivoice-server** | `/v1/audio/speech` | [github.com/omnivoice](https://github.com) |
-| **supertonic-server** | `/v1/audio/speech` | [github.com/supertonic](https://github.com) |
-| **ChatTTS-OpenAI-API** | `/v1/audio/speech` | [github.com/ChatTTS](https://github.com) |
+| **tts-server** | `/v1/audio/speech` | [github.com/tts-server](https://github.com/PassByYou888) |
+| **omnivoice-server** | `/v1/audio/speech` | [github.com/omnivoice](https://github.com/PassByYou888) |
+| **supertonic-server** | `/v1/audio/speech` | [github.com/supertonic](https://github.com/PassByYou888) |
+| **ChatTTS-OpenAI-API** | `/v1/audio/speech` | [github.com/ChatTTS](https://github.com/PassByYou888) |
 | **bootlegger-voice** | `/v1/audio/*` | [pypi.org/project/bootlegger-voice](https://pypi.org/project/bootlegger-voice) |
 | **OpenMusicx** | Realtime WebSocket | [pypi.org/project/OpenMusicx](https://pypi.org/project/OpenMusicx) |
 | **faster-whisper** | `/v1/audio/transcriptions` | [github.com/SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) |
 | **Whisper.cpp** | `/v1/audio/transcriptions` | [github.com/ggerganov/whisper.cpp](https://github.com/ggerganov/whisper.cpp) |
-| **museq** | 23 种模态 | [github.com/museq](https://github.com) |
+| **museq** | 23 种模态 | [github.com/museq](https://github.com/PassByYou888) |
 
 ---
 
@@ -362,7 +362,7 @@ flowchart LR
 | **PromptFlow** | Python | [github.com/microsoft/promptflow](https://github.com/microsoft/promptflow) |
 | **Flowise** | TypeScript | [flowiseai.com](https://flowiseai.com) |
 | **n8n** | TypeScript | [n8n.io](https://n8n.io) |
-| **OpenSquilla** | 多平台 | [github.com/OpenSquilla](https://github.com) |
+| **OpenSquilla** | 多平台 | [github.com/OpenSquilla](https://github.com/PassByYou888) |
 | **MCP Gateway** | Docker | [github.com/hwdsl2/docker-mcp-gateway](https://github.com/hwdsl2/docker-mcp-gateway) |
 
 ---
