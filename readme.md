@@ -47,30 +47,41 @@ Pascal 生态中已有多个 AI 智能体方案，它们在定位和适用场景
 
 ### 方案能力矩阵
 
-| 能力 | **pasAgent v3** | PasClaw | MCP server Delphi | MakerAI Suite | Tina4 Pascal MCP | Daofy |
-|:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **从声明自动生成工具** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **⭐ 无限语言 MCP-API 生成（一份声明 → 几十种目标语言）** | ✅ **v3 新增** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **服务端代管工具执行** | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
-| **客户端零改动** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **跨语言通信层** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **多轮工具循环** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| **会话持久化** | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
-| **🌐 多模态（Multimodal）** | ✅ **v3 新增** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **250+ 后端兼容** | ✅ | ❌ | 有限 | ✅ | ❌ | ❌ |
-| **预编译包** | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **许可证** | **MIT** | 开源 | Apache 2.0 | 开源 | 开源 | 开源 |
+**从声明自动生成工具**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
+
+**⭐ 无限语言 MCP-API 生成（一份声明 → 几十种目标语言）**：❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy；pasAgent v3：✅ **v3 新增**。
+
+**服务端代管工具执行**：✅ pasAgent v3、MakerAI Suite；❌ PasClaw、MCP server Delphi、Tina4 Pascal MCP、Daofy。
+
+**客户端零改动**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
+
+**跨语言通信层**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
+
+**多轮工具循环**：✅ pasAgent v3、PasClaw、MCP server Delphi、MakerAI Suite；❌ Tina4 Pascal MCP、Daofy。
+
+**会话持久化**：✅ pasAgent v3、PasClaw、MakerAI Suite；❌ MCP server Delphi、Tina4 Pascal MCP、Daofy。
+
+**🌐 多模态（Multimodal）**：❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy；pasAgent v3：✅ **v3 新增**。
+
+**250+ 后端兼容**：✅ pasAgent v3、MakerAI Suite；❌ PasClaw、Tina4 Pascal MCP、Daofy；MCP server Delphi：有限。
+
+**预编译包**：✅ pasAgent v3、Tina4 Pascal MCP、Daofy；❌ PasClaw、MCP server Delphi、MakerAI Suite。
+
+**许可证**：pasAgent v3：**MIT**；PasClaw：开源；MCP server Delphi：Apache 2.0；MakerAI Suite：开源；Tina4 Pascal MCP：开源；Daofy：开源。
 
 ### 一句话对比
 
-| 方案 | 一句话 |
-|:---|:---|
-| **pasAgent v3** | 给你的**存量 Pascal 系统**装配 AI 神经中枢，**支持多模态协作**，客户端零改动 |
-| **PasClaw** | 构建一个**全新的 Pascal 智能体**，从零开始 |
-| **MCP server Delphi** | 给 Delphi 项目提供**全栈 MCP 工具包** |
-| **MakerAI Suite** | Delphi 的**企业级 AI 应用开发生态** |
-| **Tina4 Pascal MCP** | 让 AI **编译、运行、测试** Pascal 程序 |
-| **Daofy** | 让 AI **编译 Delphi 项目并查询知识库** |
+**pasAgent v3**：一句话：给你的**存量 Pascal 系统**装配 AI 神经中枢，**支持多模态协作**，客户端零改动。
+
+**PasClaw**：一句话：构建一个**全新的 Pascal 智能体**，从零开始。
+
+**MCP server Delphi**：一句话：给 Delphi 项目提供**全栈 MCP 工具包**。
+
+**MakerAI Suite**：一句话：Delphi 的**企业级 AI 应用开发生态**。
+
+**Tina4 Pascal MCP**：一句话：让 AI **编译、运行、测试** Pascal 程序。
+
+**Daofy**：一句话：让 AI **编译 Delphi 项目并查询知识库**。
 
 ### v3 的两大独特优势
 
@@ -136,33 +147,37 @@ pasAgent v3 采用 **“四大核心应用组件 + 一个辅助工具”** 的�
 
 ### 🌟 第一梯队：应用层组件（4 个）
 
-| # | 组件 | 角色 | 适用场景 |
-|:-:|------|------|----------|
-| 1 | **[`mcp_api_tool`](src/mcp_api_tool.py)** | **MCP 协议网关**（路径 A） | 客户端**原生支持 MCP**（LM Studio / Claude Desktop / Continue.dev） |
-| 2 | **[`llm_proxy_tool`](src/llm_proxy_tool.py)**（LTB） | **LLM 工具桥**（路径 B） | 客户端**不支持 MCP**，服务端**代管工具执行**，客户端零改动 |
-| 3 | **[`llm_proxy`](src/llm_proxy.py)** | **纯文本转发代理** | 只需对话，**不需要工具** |
-| 4 | **[`llm_client_v3`](src/llm_client_v3.pas)** | **Pascal 客户端 SDK**（含 GUI 演示 `llm_tool_v3.exe`） | 自研 Pascal 客户端，直接控制协议 |
+**1**：组件：**[`mcp_api_tool`](src/mcp_api_tool.py)**；**MCP 协议网关**（路径 A）；适用场景：客户端**原生支持 MCP**（LM Studio / Claude Desktop / Continue.dev）。
+
+**2**：组件：**[`llm_proxy_tool`](src/llm_proxy_tool.py)**（LTB）；**LLM 工具桥**（路径 B）；适用场景：客户端**不支持 MCP**，服务端**代管工具执行**，客户端零改动。
+
+**3**：组件：**[`llm_proxy`](src/llm_proxy.py)**；**纯文本转发代理**；适用场景：只需对话，**不需要工具**。
+
+**4**：组件：**[`llm_client_v3`](src/llm_client_v3.pas)**；**Pascal 客户端 SDK**（含 GUI 演示 `llm_tool_v3.exe`）；适用场景：自研 Pascal 客户端，直接控制协议。
 
 ### 🛠️ 第二梯队：辅助验证工具（1 个）
 
-| # | 组件 | 角色 | 适用场景 |
-|:-:|------|------|----------|
-| 5 | **[`llm_service`](src/llm_service.py)** | **本地推理服务** | 断网环境 / 验证模型 / **封装成自己的 LLM 小工具** |
+**5**：组件：**[`llm_service`](src/llm_service.py)**；**本地推理服务**；适用场景：断网环境 / 验证模型 / **封装成自己的 LLM 小工具**。
 
 > 💡 `llm_service` 虽然排在第 5 位，但它有一个独特价值：**可以脱离整套 pasAgent 生态，单独作为一个“本地 LLM 小工具”嵌入到你自己的 Pascal 项目里使用**。详见“目的 5”。
 
 ### 🎨 开发工具（跨组件的关键基础设施）
 
-| 工具 | 角色 | 为什么重要 |
-|------|------|-----------|
-| **[MCP-API 生成器](https://github.com/PassByYou888/LingoFuse-Tools)** | **无限语言代码生成器** | ⭐ **一份声明，生成几十种目标语言的 API 接口**（独立仓库，详见 LingoFuse-Tools） |
-| **[`pascal_agent_service`](src/pascal_agent_service.lpr)** | 信标（工具注册中心） | 所有工具/网关的公共基础设施 |
-| **[`pascal_agent_api`](src/pascal_agent_api.lpr)** | 工具提供者示例 | 你的项目原型 |
-| **[`mcp_api_proxy`](src/mcp_api_proxy.py)** | MCP stdio 调试代理 | 排查 MCP 握手 |
-| **[`bridge`](src/lingofuse/bridge.py)** | HTTP 桥接网关 | 让浏览器 / Node / PHP 访问 |
-| **[`llm_test`](src/llm_test.py)** | 命令行 REPL 测试客户端 | 调试 LLM 服务 |
-| **[`llm_tool_v3`](src/llm_tool_v3.lpr)** | **Pascal GUI 演示客户端** | 演示 `llm_client_v3.pas` 完整用法：多会话 / 流式输出 / 多模态 |
-| **[`HealthCheck`](src/CreateHealthCheck/HealthCheck.lpr)** | 环境健康检查 | 首次部署验证 |
+**[MCP-API 生成器](https://github.com/PassByYou888/LingoFuse-Tools)**：**无限语言代码生成器**；⭐ **一份声明，生成几十种目标语言的 API 接口**（独立仓库，详见 LingoFuse-Tools）。
+
+**[`pascal_agent_service`](src/pascal_agent_service.lpr)**：信标（工具注册中心）；所有工具/网关的公共基础设施。
+
+**[`pascal_agent_api`](src/pascal_agent_api.lpr)**：工具提供者示例；你的项目原型。
+
+**[`mcp_api_proxy`](src/mcp_api_proxy.py)**：MCP stdio 调试代理；排查 MCP 握手。
+
+**[`bridge`](src/lingofuse/bridge.py)**：HTTP 桥接网关；让浏览器 / Node / PHP 访问。
+
+**[`llm_test`](src/llm_test.py)**：命令行 REPL 测试客户端；调试 LLM 服务。
+
+**[`llm_tool_v3`](src/llm_tool_v3.lpr)**：**Pascal GUI 演示客户端**；演示 `llm_client_v3.pas` 完整用法：多会话 / 流式输出 / 多模态。
+
+**[`HealthCheck`](src/CreateHealthCheck/HealthCheck.lpr)**：环境健康检查；首次部署验证。
 
 ---
 
@@ -208,14 +223,17 @@ flowchart LR
 
 ### 为什么重要？
 
-| 价值 | 说明 |
-|------|------|
-| **零样板代码** | 不需要手写 `cdecl` 回调、JSON 读写、工具注册——全部自动生成 |
-| **零 IDL** | 直接从 Pascal / C 声明生成，不需要单独写接口定义文件 |
-| **无限语言输出** | 同一份声明，**几十种目标语言**的工具提供者同时输出，语义完全一致 |
-| **跨语言互操作** | 算法在 Pascal 里、集成在 Go / Rust / Python 里？生成多份，各取所需 |
-| **确定性** | 主链路**不依赖 LLM**，可复现、可审计、可版本控制 |
-| **5 层透明模型** | 每层 JSON 可看、可改、可回退，出错时能精确定位 |
+**零样板代码**：不需要手写 `cdecl` 回调、JSON 读写、工具注册——全部自动生成。
+
+**零 IDL**：直接从 Pascal / C 声明生成，不需要单独写接口定义文件。
+
+**无限语言输出**：同一份声明，**几十种目标语言**的工具提供者同时输出，语义完全一致。
+
+**跨语言互操作**：算法在 Pascal 里、集成在 Go / Rust / Python 里？生成多份，各取所需。
+
+**确定性**：主链路**不依赖 LLM**，可复现、可审计、可版本控制。
+
+**5 层透明模型**：每层 JSON 可看、可改、可回退，出错时能精确定位。
 
 ### 获取方式
 
@@ -377,12 +395,13 @@ flowchart LR
 
 **典型用途**：
 
-| 场景 | 说明 |
-|------|------|
-| **离线环境** | 内网、无外网访问的工业现场 |
-| **隐私敏感** | 数据不能出本地，必须全程离线 |
-| **快速验证** | 检验某个 GGUF 模型是否适合你的任务 |
-| **嵌入自研项目** | 只引入 `llm_service` + `llm_client_v3`，作为你的“AI 助手”模块 |
+**离线环境**：内网、无外网访问的工业现场。
+
+**隐私敏感**：数据不能出本地，必须全程离线。
+
+**快速验证**：检验某个 GGUF 模型是否适合你的任务。
+
+**嵌入自研项目**：只引入 `llm_service` + `llm_client_v3`，作为你的“AI 助手”模块。
 
 > 💡 **`llm_service` 是辅助验证工具，不是应用层核心**。生产环境更推荐用 `llm_proxy` / `llm_proxy_tool` 转发到 LM Studio 等成熟后端；但如果你需要**完全离线**或**深度嵌入**，`llm_service` 是最佳选择。
 
@@ -525,26 +544,33 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 
 ### 应用层组件
 
-| 组件 | 角色 | 谁关心 |
-|------|------|--------|
-| **[`mcp_api_tool`](src/mcp_api_tool.py)** | 🌉 **MCP 协议网关**（路径 A） | 用 MCP 客户端的你 |
-| **[`llm_proxy_tool`](src/llm_proxy_tool.py)** | 🔴 **LLM 工具桥**（路径 B，服务端代管工具） | 客户端不支持 MCP 的你 |
-| **[`llm_proxy`](src/llm_proxy.py)** | 🟣 **纯文本转发代理** | 只用对话的你 |
-| **[`llm_client_v3`](src/llm_client_v3.pas)** | 📦 **Pascal 客户端 SDK**（含 GUI 演示 `llm_tool_v3`） | 自研 Pascal 客户端的你 |
-| **[`llm_service`](src/llm_service.py)** | 🟢 **本地推理服务**（可封装成小工具） | 断网 / 验证模型 / 深度嵌入的你 |
+**[`mcp_api_tool`](src/mcp_api_tool.py)**：🌉 **MCP 协议网关**（路径 A）；用 MCP 客户端的你。
+
+**[`llm_proxy_tool`](src/llm_proxy_tool.py)**：🔴 **LLM 工具桥**（路径 B，服务端代管工具）；客户端不支持 MCP 的你。
+
+**[`llm_proxy`](src/llm_proxy.py)**：🟣 **纯文本转发代理**；只用对话的你。
+
+**[`llm_client_v3`](src/llm_client_v3.pas)**：📦 **Pascal 客户端 SDK**（含 GUI 演示 `llm_tool_v3`）；自研 Pascal 客户端的你。
+
+**[`llm_service`](src/llm_service.py)**：🟢 **本地推理服务**（可封装成小工具）；断网 / 验证模型 / 深度嵌入的你。
 
 ### 开发工具
 
-| 组件 | 角色 | 谁关心 |
-|------|------|--------|
-| **[MCP-API 生成器](https://github.com/PassByYou888/LingoFuse-Tools)** | ⭐ **无限语言代码生成器**（独立仓库） | 要生成工具提供者的你 |
-| **[`pascal_agent_service`](src/pascal_agent_service.lpr)** | 📡 **信标**（工具注册中心） | 部署服务的你 |
-| **[`pascal_agent_api`](src/pascal_agent_api.lpr)** | 🎯 **工具提供者示例** | 写 Pascal 的你 |
-| **[`mcp_api_proxy`](src/mcp_api_proxy.py)** | 🕵️ **MCP stdio 调试代理** | 排查 MCP 握手的你 |
-| **[`bridge`](src/lingofuse/bridge.py)** | 🌐 **HTTP 桥接网关** | Web 生态的你 |
-| **[`llm_test`](src/llm_test.py)** | 🧪 **命令行 REPL** | 调试 LLM 的你 |
-| **[`llm_tool_v3`](src/llm_tool_v3.lpr)** | 🖼️ **Pascal GUI 演示客户端** | 学习 SDK 用法的你 |
-| **[`HealthCheck`](src/CreateHealthCheck/HealthCheck.lpr)** | ✅ **环境健康检查** | 首次部署的你 |
+**[MCP-API 生成器](https://github.com/PassByYou888/LingoFuse-Tools)**：⭐ **无限语言代码生成器**（独立仓库）；要生成工具提供者的你。
+
+**[`pascal_agent_service`](src/pascal_agent_service.lpr)**：📡 **信标**（工具注册中心）；部署服务的你。
+
+**[`pascal_agent_api`](src/pascal_agent_api.lpr)**：🎯 **工具提供者示例**；写 Pascal 的你。
+
+**[`mcp_api_proxy`](src/mcp_api_proxy.py)**：🕵️ **MCP stdio 调试代理**；排查 MCP 握手的你。
+
+**[`bridge`](src/lingofuse/bridge.py)**：🌐 **HTTP 桥接网关**；Web 生态的你。
+
+**[`llm_test`](src/llm_test.py)**：🧪 **命令行 REPL**；调试 LLM 的你。
+
+**[`llm_tool_v3`](src/llm_tool_v3.lpr)**：🖼️ **Pascal GUI 演示客户端**；学习 SDK 用法的你。
+
+**[`HealthCheck`](src/CreateHealthCheck/HealthCheck.lpr)**：✅ **环境健康检查**；首次部署的你。
 
 ---
 
@@ -594,13 +620,15 @@ flowchart TB
 
 ### 根目录文档
 
-| 文档 | 说明 |
-|------|------|
-| **[readme.md](readme.md)** | **本文档**——项目总览与四大核心应用组件 |
-| **[Pascal_Integration_Guide.md](Pascal_Integration_Guide.md)** | **Pascal 开发者切入指南**——推荐起点 |
-| **[Build_Guide.md](Build_Guide.md)** | 编译指南（Pascal + Python 组件） |
-| **[llms.txt](llms.txt)** | 面向 AI 助手的项目速览 |
-| **[LICENSE](LICENSE)** | MIT 许可证 |
+**[readme.md](readme.md)**：**本文档**——项目总览与四大核心应用组件。
+
+**[Pascal_Integration_Guide.md](Pascal_Integration_Guide.md)**：**Pascal 开发者切入指南**——推荐起点。
+
+**[Build_Guide.md](Build_Guide.md)**：编译指南（Pascal + Python 组件）。
+
+**[llms.txt](llms.txt)**：面向 AI 助手的项目速览。
+
+**[LICENSE](LICENSE)**：MIT 许可证。
 
 ### MCP-API 生成器文档
 
@@ -612,20 +640,29 @@ flowchart TB
 
 ### `src/` 子目录文档（LLM 生态）
 
-| 文档 | 说明 |
-|------|------|
-| **[src/LingoFuse_LLM_Ecosystem_User_Guide.md](src/LingoFuse_LLM_Ecosystem_User_Guide.md)** | **生态总览**——四大核心应用组件、两条路径、能力发现机制 |
-| **[src/LingoFuse_LLM_Proxy_Tool_CLI_Guide.md](src/LingoFuse_LLM_Proxy_Tool_CLI_Guide.md)** | 🔴 **LTB 命令行手册**（路径 B 核心） |
-| **[src/LingoFuse_LLM_Proxy_CLI_Guide.md](src/LingoFuse_LLM_Proxy_CLI_Guide.md)** | 🟣 **纯转发代理命令行手册** |
-| **[src/LingoFuse_LLM_Proxy_Compatibility_Guide.md](src/LingoFuse_LLM_Proxy_Compatibility_Guide.md)** | **250+ 后端兼容清单**（LTB 亦适用） |
-| **[src/LingoFuse_LLM_Service_CLI_guide.md](src/LingoFuse_LLM_Service_CLI_guide.md)** | 🟢 **本地推理服务命令行手册** |
-| **[src/llm_client_v3.md](src/llm_client_v3.md)** | **Pascal 客户端 SDK 文档** |
-| **[src/llm_client_v3_Structured_Output_Learning_Guide.md](src/llm_client_v3_Structured_Output_Learning_Guide.md)** | **Structured Output 完整学习指南** |
-| **[src/QUICK_START_LLM_STACK.md](src/QUICK_START_LLM_STACK.md)** | **LLM 栈快速上手** |
-| **[src/pascal_agent_api_ref_json.md](src/pascal_agent_api_ref_json.md)** | `agent_main` / `register_agent` JSON 结构详解 |
-| **[src/lingofuse/Bridge_User_Guide.md](src/lingofuse/Bridge_User_Guide.md)** | HTTP 桥接网关使用指南 |
-| **[src/LingoFuse_Pascal_Complete_Guide.md](src/LingoFuse_Pascal_Complete_Guide.md)** | Pascal 核心层完整指南（含踩坑知识库） |
-| **[src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md](src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md)** | 推荐模型下载与部署 |
+**[src/LingoFuse_LLM_Ecosystem_User_Guide.md](src/LingoFuse_LLM_Ecosystem_User_Guide.md)**：**生态总览**——四大核心应用组件、两条路径、能力发现机制。
+
+**[src/LingoFuse_LLM_Proxy_Tool_CLI_Guide.md](src/LingoFuse_LLM_Proxy_Tool_CLI_Guide.md)**：🔴 **LTB 命令行手册**（路径 B 核心）。
+
+**[src/LingoFuse_LLM_Proxy_CLI_Guide.md](src/LingoFuse_LLM_Proxy_CLI_Guide.md)**：🟣 **纯转发代理命令行手册**。
+
+**[src/LingoFuse_LLM_Proxy_Compatibility_Guide.md](src/LingoFuse_LLM_Proxy_Compatibility_Guide.md)**：**250+ 后端兼容清单**（LTB 亦适用）。
+
+**[src/LingoFuse_LLM_Service_CLI_guide.md](src/LingoFuse_LLM_Service_CLI_guide.md)**：🟢 **本地推理服务命令行手册**。
+
+**[src/llm_client_v3.md](src/llm_client_v3.md)**：**Pascal 客户端 SDK 文档**。
+
+**[src/llm_client_v3_Structured_Output_Learning_Guide.md](src/llm_client_v3_Structured_Output_Learning_Guide.md)**：**Structured Output 完整学习指南**。
+
+**[src/QUICK_START_LLM_STACK.md](src/QUICK_START_LLM_STACK.md)**：**LLM 栈快速上手**。
+
+**[src/pascal_agent_api_ref_json.md](src/pascal_agent_api_ref_json.md)**：`agent_main` / `register_agent` JSON 结构详解。
+
+**[src/lingofuse/Bridge_User_Guide.md](src/lingofuse/Bridge_User_Guide.md)**：HTTP 桥接网关使用指南。
+
+**[src/LingoFuse_Pascal_Complete_Guide.md](src/LingoFuse_Pascal_Complete_Guide.md)**：Pascal 核心层完整指南（含踩坑知识库）。
+
+**[src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md](src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md)**：推荐模型下载与部署。
 
 ---
 
@@ -689,26 +726,41 @@ git clone --recursive https://github.com/PassByYou888/LingoFuse.git
 
 ## ❓ 常见问题
 
-| 问题 | 回答 |
-|------|------|
-| 需要懂 MCP 协议吗？ | **不需要**，写 Pascal 就行 |
-| 只支持豆包吗？ | **支持所有 MCP 客户端**：LM Studio / Claude / Continue.dev / Jan / DeepSeek |
-| 只能做加减乘除吗？ | **任何 Pascal 函数**：数据库、文件、硬件、GUI…… |
-| **v3 和 v2 什么关系？** | v3 是 v2 的**平行分支**——v2 仍维护，v3 面向多模态协作场景 |
-| **为什么 v3 要独立开仓？** | 多模态是衍生型机制，需要周边程序协同支持，独立开仓不影响 v2 稳定性 |
-| **什么是多模态？** | 让 AI 能同时处理**文字**和**图片**等多种输入形式，而不是只处理纯文本 |
-| 我的客户端不支持 MCP，怎么办？ | **用 [`llm_proxy_tool`](src/llm_proxy_tool.py)（路径 B）**，服务端代管工具调用 |
-| 我的客户端支持 MCP，怎么用？ | **用 [`mcp_api_tool`](src/mcp_api_tool.py)（路径 A）** |
-| 我只要对话，不要工具 | **用 [`llm_proxy`](src/llm_proxy.py)** |
-| 我想自己写 Pascal 客户端 | **用 [`llm_client_v3`](src/llm_client_v3.pas) SDK** |
-| 我想把 LLM 塞进自己的项目 | **用 [`llm_service`](src/llm_service.py) + `llm_client_v3`**，就是一个本地 LLM 小工具 |
-| 有 Python 客户端吗？ | **没有**——Python 天生能接智能体生态（LangChain / OpenAI SDK / …），不需要绕道 |
-| **MCP-API 生成器支持哪些语言？** | **几十种目标语言**——不再局限于双语言，详见 **[LingoFuse-Tools](https://github.com/PassByYou888/LingoFuse-Tools)** |
-| 需要联网吗？ | **不需要**（`llm_service` 完全离线）。用 `llm_proxy` / `llm_proxy_tool` 转发云端 API 时需联网 |
-| 三种 LLM 服务端能同时跑吗？ | **默认不能**（共享同一端点）。要共存须改 `--endpoint` + `--app-name` |
-| 缺 DLL 又不想编译？ | **去[预编译包发布页](https://github.com/PassByYou888/LingoFuse-pasAgent-v3/releases/tag/pre_build)下载，解压即用** |
-| LLM 体系文档在哪里？ | 全部在 **[`src/`](src/)** 目录下 |
-| 能长时间跑吗？ | **能**。专门做过加固：单 worker 串行、双条件回收、句柄自动回收、异常隔离、LTB 四重上限 |
+**需要懂 MCP 协议吗？**：**不需要**，写 Pascal 就行。
+
+**只支持豆包吗？**：**支持所有 MCP 客户端**：LM Studio / Claude / Continue.dev / Jan / DeepSeek。
+
+**只能做加减乘除吗？**：**任何 Pascal 函数**：数据库、文件、硬件、GUI……。
+
+**v3 和 v2 什么关系？**：v3 是 v2 的**平行分支**——v2 仍维护，v3 面向多模态协作场景。
+
+**为什么 v3 要独立开仓？**：多模态是衍生型机制，需要周边程序协同支持，独立开仓不影响 v2 稳定性。
+
+**什么是多模态？**：让 AI 能同时处理**文字**和**图片**等多种输入形式，而不是只处理纯文本。
+
+**我的客户端不支持 MCP，怎么办？**：**用 [`llm_proxy_tool`](src/llm_proxy_tool.py)（路径 B）**，服务端代管工具调用。
+
+**我的客户端支持 MCP，怎么用？**：**用 [`mcp_api_tool`](src/mcp_api_tool.py)（路径 A）**。
+
+**我只要对话，不要工具**：**用 [`llm_proxy`](src/llm_proxy.py)**。
+
+**我想自己写 Pascal 客户端**：**用 [`llm_client_v3`](src/llm_client_v3.pas) SDK**。
+
+**我想把 LLM 塞进自己的项目**：**用 [`llm_service`](src/llm_service.py) + `llm_client_v3`**，就是一个本地 LLM 小工具。
+
+**有 Python 客户端吗？**：**没有**——Python 天生能接智能体生态（LangChain / OpenAI SDK / …），不需要绕道。
+
+**MCP-API 生成器支持哪些语言？**：**几十种目标语言**——不再局限于双语言，详见 **[LingoFuse-Tools](https://github.com/PassByYou888/LingoFuse-Tools)**。
+
+**需要联网吗？**：**不需要**（`llm_service` 完全离线）。用 `llm_proxy` / `llm_proxy_tool` 转发云端 API 时需联网。
+
+**三种 LLM 服务端能同时跑吗？**：**默认不能**（共享同一端点）。要共存须改 `--endpoint` + `--app-name`。
+
+**缺 DLL 又不想编译？**：**去[预编译包发布页](https://github.com/PassByYou888/LingoFuse-pasAgent-v3/releases/tag/pre_build)下载，解压即用**。
+
+**LLM 体系文档在哪里？**：全部在 **[`src/`](src/)** 目录下。
+
+**能长时间跑吗？**：**能**。专门做过加固：单 worker 串行、双条件回收、句柄自动回收、异常隔离、LTB 四重上限。
 
 ---
 
@@ -722,10 +774,8 @@ git clone --recursive https://github.com/PassByYou888/LingoFuse.git
 
 ---
 
-## 📄 许可证
+## 📄 版权与授权协议
 
-**MIT** —— 自由使用、修改、分发。
+本仓库的 Pascal 智能体源码、示例与文档由老张（PassByYou888）编写，按根目录 [`LICENSE`](LICENSE) 的 **MIT License** 发布；再分发时保留版权声明与许可声明。
 
----
-
-*项目始于 2026 年，持续迭代中。有问题提 Issue，急事加 Q。*
+本仓库不随仓打包第三方源码、二进制库或模型权重。运行所需的 LingoFuse 原生库（MIT）、zIPC（MIT）、LingoFuse-Tools 等属于独立项目，分别适用各自许可；文档提到的第三方 LLM 服务与模型权重按对应发布方许可另行获取。

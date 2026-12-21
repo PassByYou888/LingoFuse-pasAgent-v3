@@ -1269,21 +1269,10 @@ curl http://127.0.0.1:1234/v1/models
 
 **LingoFuse** 是一个跨语言 RPC 框架。在 LLM 生态中，它扮演**中间层**的角色：
 
-```
-┌──────────────────┐
-│  Pascal 客户端    │  llm_client_v3.pas
-└────────┬─────────┘
-         │ LingoFuse RPC
-         ↓
-┌──────────────────┐
-│  llm_proxy       │  转发层
-│  或 llm_proxy_tool│
-└────────┬─────────┘
-         │ HTTP SSE
-         ↓
-┌──────────────────┐
-│  LM Studio       │  推理后端
-└──────────────────┘
+```mermaid
+flowchart TD
+    C["Pascal 客户端<br/>llm_client_v3.pas"] -->|"LingoFuse RPC"| P["转发层<br/>llm_proxy 或 llm_proxy_tool"]
+    P -->|"HTTP SSE"| L["推理后端<br/>LM Studio"]
 ```
 
 **关键点**：

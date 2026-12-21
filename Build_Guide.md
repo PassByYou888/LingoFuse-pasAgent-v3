@@ -118,84 +118,76 @@ flowchart LR
 
 本项目根目录（假设为 `D:\LingoFuse-pasAgent-v3`）的实际布局如下：
 
-```
-LingoFuse-pasAgent-v3\               ← 仓库根目录
-├── readme.md
-├── Build_Guide.md                   ← 本文档
-├── Pascal_Integration_Guide.md
-├── llms.txt
-├── LICENSE
-└── src\                             ← 所有源码与编译脚本
-    ├── build_bridge.ps1             # 编译 bridge.exe
-    ├── build_llm_service.ps1        # 编译 4 个 LLM EXE
-    ├── build_mcp_api_tool.ps1       # 编译 mcp_api_tool.exe + mcp_api_proxy.exe
-    ├── build_pascal_agent.bat       # Lazarus 一键编译 Pascal 项目
-    ├── init_env.ps1                 # PowerShell 环境初始化
-    ├── clear_.bat                   # 清理编译中间产物
-    ├── chat_template.jinja          # Jinja2 聊天模板示例
-    ├── generate_agent_json.py       # MCP 配置生成器
-    ├── language_middleware.py       # MCP 中间件
-    ├── mcp_api_tool.py              # MCP 网关源码
-    ├── mcp_api_proxy.py             # MCP stdio 调试代理
-    ├── llm_service.py               # 本地 LLM 推理服务（文本）
-    ├── llm_proxy.py                 # 纯文本代理（多模态转发到后端）
-    ├── llm_proxy_tool.py            # LTB：服务端工具执行 + 多模态转发
-    ├── llm_test.py                  # 交互式测试客户端
-    ├── llm_client_v3.pas            # Pascal 客户端 SDK
-    ├── llm_client_v3.md             # Pascal SDK 文档
-    ├── llm_client_v3_Structured_Output_Learning_Guide.md  # Structured Output 学习指南
-    ├── llm_tool_v3.lpr              # GUI 演示客户端（主程序）
-    ├── llm_tool_v3.lpi              # GUI 演示客户端（Lazarus 项目）
-    ├── llm_tool_v3.res              # GUI 资源文件
-    ├── llm_tool_v3_frm.pas          # GUI 主窗体单元
-    ├── llm_tool_v3_frm.lfm          # GUI 主窗体设计文件
-    ├── lf_http_bridge_client.pas    # HTTP 桥接客户端单元
-    ├── pascal_agent_service.lpr     # 信标（主程序）
-    ├── pascal_agent_service.lpi     # 信标（Lazarus 项目）
-    ├── pascal_agent_service_unit.pas # 信标单元
-    ├── pascal_agent_api.lpr         # 工具提供者示例（主程序）
-    ├── pascal_agent_api.lpi         # 工具提供者示例（Lazarus 项目）
-    ├── pascal_agent_api_ref_json.md # agent_main / register_agent JSON 结构详解
-    ├── lingofuse_helper.pas         # 写工具时的辅助单元
-    ├── lingofuse_import.pas         # 导入单元
-    ├── requirements.txt             # Python 依赖清单
-    ├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf  # 推荐模型（可选）
-    ├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md    # 推荐模型说明
-    ├── QUICK_START_LLM_STACK.md     # LLM 栈快速上手
-    ├── CreateHealthCheck\           # 环境健康检查 Pascal 项目
-    │   ├── HealthCheck.lpi / .lpr / .res
-    │   ├── frmMain.pas / .lfm
-    │   ├── frmNewRecord.pas / .lfm
-    │   └── frmnewrecord_tool_provider_unit.pas
-    ├── lingofuse\                   # LingoFuse Python 绑定包
-    │   ├── __init__.py
-    │   ├── core.py / client.py / server.py / bridge.py / errors.py
-    │   ├── _lf_native.py / serializers.py
-    │   ├── json_repair_preprocess.py / lf_io.py / network_events.py
-    │   ├── test_lingofuse.py / test_bridge.py
-    │   ├── Bridge_User_Guide.md
-    │   └── json_repair\             # JSON 修复子系统
-    │       ├── json_parser.py / json_repair.py / parser_schema.py
-    │       ├── parse_array.py / parse_object.py / parse_string.py
-    │       ├── schema_repair.py / parser_parenthesized.py / parse_comment.py
-    │       ├── parse_number.py
-    │       ├── parse_string_helpers\
-    │       └── utils\
-    ├── llm_common\                  # LLM 共享模块（被 PyInstaller 打包）
-    │   ├── __init__.py
-    │   ├── attachments.py / banner.py / capabilities.py
-    │   ├── headers.py / logging_setup.py / option_sanitizer.py
-    │   ├── runtime.py
-    │   ├── session_base.py / session_multimodal.py
-    │   └── sse_client.py
-    └── LingoFuse_LLM_*.md（LLM 生态文档）：
-        LingoFuse_LLM_Ecosystem_User_Guide.md
-        LingoFuse_LLM_Service_CLI_guide.md
-        LingoFuse_LLM_Proxy_CLI_Guide.md
-        LingoFuse_LLM_Proxy_Tool_CLI_Guide.md
-        LingoFuse_LLM_Proxy_Compatibility_Guide.md
-        LingoFuse_Pascal_Complete_Guide.md
-```
+- `LingoFuse-pasAgent-v3/` — 仓库根目录
+- `LingoFuse-pasAgent-v3/readme.md`
+- `LingoFuse-pasAgent-v3/Build_Guide.md` — 本文档
+- `LingoFuse-pasAgent-v3/Pascal_Integration_Guide.md`
+- `LingoFuse-pasAgent-v3/llms.txt`
+- `LingoFuse-pasAgent-v3/LICENSE`
+- `LingoFuse-pasAgent-v3/src\` — 所有源码与编译脚本
+- `LingoFuse-pasAgent-v3/src\/build_bridge.ps1` — 编译 bridge.exe
+- `LingoFuse-pasAgent-v3/src\/build_llm_service.ps1` — 编译 4 个 LLM EXE
+- `LingoFuse-pasAgent-v3/src\/build_mcp_api_tool.ps1` — 编译 mcp_api_tool.exe + mcp_api_proxy.exe
+- `LingoFuse-pasAgent-v3/src\/build_pascal_agent.bat` — Lazarus 一键编译 Pascal 项目
+- `LingoFuse-pasAgent-v3/src\/init_env.ps1` — PowerShell 环境初始化
+- `LingoFuse-pasAgent-v3/src\/clear_.bat` — 清理编译中间产物
+- `LingoFuse-pasAgent-v3/src\/chat_template.jinja` — Jinja2 聊天模板示例
+- `LingoFuse-pasAgent-v3/src\/generate_agent_json.py` — MCP 配置生成器
+- `LingoFuse-pasAgent-v3/src\/language_middleware.py` — MCP 中间件
+- `LingoFuse-pasAgent-v3/src\/mcp_api_tool.py` — MCP 网关源码
+- `LingoFuse-pasAgent-v3/src\/mcp_api_proxy.py` — MCP stdio 调试代理
+- `LingoFuse-pasAgent-v3/src\/llm_service.py` — 本地 LLM 推理服务（文本）
+- `LingoFuse-pasAgent-v3/src\/llm_proxy.py` — 纯文本代理（多模态转发到后端）
+- `LingoFuse-pasAgent-v3/src\/llm_proxy_tool.py` — LTB：服务端工具执行 + 多模态转发
+- `LingoFuse-pasAgent-v3/src\/llm_test.py` — 交互式测试客户端
+- `LingoFuse-pasAgent-v3/src\/llm_client_v3.pas` — Pascal 客户端 SDK
+- `LingoFuse-pasAgent-v3/src\/llm_client_v3.md` — Pascal SDK 文档
+- `LingoFuse-pasAgent-v3/src\/llm_client_v3_Structured_Output_Learning_Guide.md` — Structured Output 学习指南
+- `LingoFuse-pasAgent-v3/src\/llm_tool_v3.lpr` — GUI 演示客户端（主程序）
+- `LingoFuse-pasAgent-v3/src\/llm_tool_v3.lpi` — GUI 演示客户端（Lazarus 项目）
+- `LingoFuse-pasAgent-v3/src\/llm_tool_v3.res` — GUI 资源文件
+- `LingoFuse-pasAgent-v3/src\/llm_tool_v3_frm.pas` — GUI 主窗体单元
+- `LingoFuse-pasAgent-v3/src\/llm_tool_v3_frm.lfm` — GUI 主窗体设计文件
+- `LingoFuse-pasAgent-v3/src\/lf_http_bridge_client.pas` — HTTP 桥接客户端单元
+- `LingoFuse-pasAgent-v3/src\/pascal_agent_service.lpr` — 信标（主程序）
+- `LingoFuse-pasAgent-v3/src\/pascal_agent_service.lpi` — 信标（Lazarus 项目）
+- `LingoFuse-pasAgent-v3/src/pascal_agent_service_unit.pas` — 信标单元
+- `LingoFuse-pasAgent-v3/src\/pascal_agent_api.lpr` — 工具提供者示例（主程序）
+- `LingoFuse-pasAgent-v3/src\/pascal_agent_api.lpi` — 工具提供者示例（Lazarus 项目）
+- `LingoFuse-pasAgent-v3/src/pascal_agent_api_ref_json.md` — agent_main / register_agent JSON 结构详解
+- `LingoFuse-pasAgent-v3/src\/lingofuse_helper.pas` — 写工具时的辅助单元
+- `LingoFuse-pasAgent-v3/src\/lingofuse_import.pas` — 导入单元
+- `LingoFuse-pasAgent-v3/src\/requirements.txt` — Python 依赖清单
+- `LingoFuse-pasAgent-v3/src\/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf` — 推荐模型（可选）
+- `LingoFuse-pasAgent-v3/src\/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md` — 推荐模型说明
+- `LingoFuse-pasAgent-v3/src\/QUICK_START_LLM_STACK.md` — LLM 栈快速上手
+- `LingoFuse-pasAgent-v3/src\/CreateHealthCheck\` — 环境健康检查 Pascal 项目
+- `LingoFuse-pasAgent-v3/src\/CreateHealthCheck\/HealthCheck.lpi / .lpr / .res`
+- `LingoFuse-pasAgent-v3/src\/CreateHealthCheck\/frmMain.pas / .lfm`
+- `LingoFuse-pasAgent-v3/src\/CreateHealthCheck\/frmNewRecord.pas / .lfm`
+- `LingoFuse-pasAgent-v3/src\/CreateHealthCheck\/frmnewrecord_tool_provider_unit.pas`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\` — LingoFuse Python 绑定包
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/__init__.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/core.py / client.py / server.py / bridge.py / errors.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/_lf_native.py / serializers.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair_preprocess.py / lf_io.py / network_events.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/test_lingofuse.py / test_bridge.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/Bridge_User_Guide.md`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\` — JSON 修复子系统
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/json_parser.py / json_repair.py / parser_schema.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/parse_array.py / parse_object.py / parse_string.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/schema_repair.py / parser_parenthesized.py / parse_comment.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/parse_number.py`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/parse_string_helpers\`
+- `LingoFuse-pasAgent-v3/src\/lingofuse\/json_repair\/utils\`
+- `LingoFuse-pasAgent-v3/src\/llm_common\` — LLM 共享模块（被 PyInstaller 打包）
+- `LingoFuse-pasAgent-v3/src\/llm_common\/__init__.py`
+- `LingoFuse-pasAgent-v3/src\/llm_common\/attachments.py / banner.py / capabilities.py`
+- `LingoFuse-pasAgent-v3/src\/llm_common\/headers.py / logging_setup.py / option_sanitizer.py`
+- `LingoFuse-pasAgent-v3/src\/llm_common\/runtime.py`
+- `LingoFuse-pasAgent-v3/src\/llm_common\/session_base.py / session_multimodal.py`
+- `LingoFuse-pasAgent-v3/src\/llm_common\/sse_client.py`
+- `LingoFuse-pasAgent-v3/src/LingoFuse_LLM_*.md` — LLM 生态文档：
 
 **关键说明**：
 
@@ -670,31 +662,26 @@ pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-c
 
 最终编译后，建议将所有 EXE 和依赖动态库放在同一目录，以便分发：
 
-```
-src\dist\
-├── LingoFuse32.dll                       # 从 LingoFuse 仓库复制或通过 PATH 提供
-├── LingoFuse64.dll
-├── z_ipc_32.dll / z_ipc_64.dll           # IPC 依赖
-├── z_ipc_32d.dll / z_ipc_64d.dll         # 调试版（可选）
-├── mimalloc32.dll / mimalloc64.dll       # 内存分配器
-├── mimalloc-redirect.dll / mimalloc-redirect32.dll
-│
-├── pascal_agent_service.exe              # 信标
-├── pascal_agent_api.exe                  # 工具提供者示例
-├── mcp_api_tool.exe                      # MCP 网关（路径 A）
-├── mcp_api_proxy.exe                     # MCP stdio 调试代理
-├── llm_service.exe                       # 本地推理（文本）
-├── llm_proxy.exe                         # 纯文本代理
-├── llm_proxy_tool.exe                    # LTB（路径 B）
-├── llm_test.exe                          # CLI 测试客户端
-├── llm_tool_v3.exe                       # Pascal GUI 演示客户端（可选）
-├── bridge.exe                            # HTTP 桥接（可选）
-├── HealthCheck.exe                       # 环境健康检查
-│
-├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf  # 可选，用于 llm_service
-├── mmproj-F16.gguf                        # 可选，VLM 视觉编码器（后端加载）
-└── (配置文件、文档等)
-```
+- `src\dist/LingoFuse32.dll` — 从 LingoFuse 仓库复制或通过 PATH 提供
+- `src\dist/LingoFuse64.dll`
+- `src\dist/z_ipc_32.dll / z_ipc_64.dll` — IPC 依赖
+- `src\dist/z_ipc_32d.dll / z_ipc_64d.dll` — 调试版（可选）
+- `src\dist/mimalloc32.dll / mimalloc64.dll` — 内存分配器
+- `src\dist/mimalloc-redirect.dll / mimalloc-redirect32.dll`
+- `src\dist/pascal_agent_service.exe` — 信标
+- `src\dist/pascal_agent_api.exe` — 工具提供者示例
+- `src\dist/mcp_api_tool.exe` — MCP 网关（路径 A）
+- `src\dist/mcp_api_proxy.exe` — MCP stdio 调试代理
+- `src\dist/llm_service.exe` — 本地推理（文本）
+- `src\dist/llm_proxy.exe` — 纯文本代理
+- `src\dist/llm_proxy_tool.exe` — LTB（路径 B）
+- `src\dist/llm_test.exe` — CLI 测试客户端
+- `src\dist/llm_tool_v3.exe` — Pascal GUI 演示客户端（可选）
+- `src\dist/bridge.exe` — HTTP 桥接（可选）
+- `src\dist/HealthCheck.exe` — 环境健康检查
+- `src\dist/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf` — 可选，用于 llm_service
+- `src\dist/mmproj-F16.gguf` — 可选，VLM 视觉编码器（后端加载）
+- `src\dist/(配置文件、文档等)`
 
 > **提示**：
 > - `mcp_api_proxy.exe` 在 stdio 调试模式下作为独立的代理进程使用，需要与 `mcp_api_tool.exe` 位于同一目录；它与 `mcp_api_tool.exe` 会一起被 `build_mcp_api_tool.ps1` 打包。

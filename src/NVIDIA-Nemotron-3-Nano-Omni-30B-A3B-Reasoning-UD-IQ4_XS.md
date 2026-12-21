@@ -684,12 +684,9 @@ flowchart TB
 
 **文件放置**：
 
-```
-<llm_service.exe 同目录>/
-├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf    ← 主模型（示例架构）
-├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-Q4_K_M.gguf       ← 备选架构 1
-└── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-Q4_K_XL.gguf   ← 备选架构 2
-```
+- `<llm_service.exe 同目录>/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf` — 主模型（示例架构）
+- `<llm_service.exe 同目录>/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-Q4_K_M.gguf` — 备选架构 1
+- `<llm_service.exe 同目录>/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-Q4_K_XL.gguf` — 备选架构 2
 
 **前置准备：确认 `llama-cpp-python` 后端**
 
@@ -725,11 +722,8 @@ flowchart TB
 
 在 **LM Studio**（或其他 VLM 后端）的模型目录中放置：
 
-```
-<LM Studio 模型目录>/
-├── NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf    ← 主模型
-└── mmproj-F16.gguf                                                  ← 视觉编码器
-```
+- `<LM Studio 模型目录>/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.gguf` — 主模型
+- `<LM Studio 模型目录>/mmproj-F16.gguf` — 视觉编码器
 
 #### 6.3.2 在 LM Studio 中加载
 
