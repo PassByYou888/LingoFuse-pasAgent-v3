@@ -242,11 +242,15 @@ except ImportError:
 # _normalize_tool_result_for_mcp, where it is used to unwrap a byte
 # payload that the backend already returned as JSON text (this is a
 # local convenience, not LF wire I/O).
-from lingofuse.lf_io import (
-    cstr,
-    read_json_or_bytes,
-    write_json,
-)
+# LingoFuse's native loader prints a status line to stdout. In stdio MCP mode
+# stdout is the JSON-RPC channel, so keep import-time status on stderr.
+import contextlib as _contextlib
+with _contextlib.redirect_stdout(sys.stderr):
+    from lingofuse.lf_io import (
+        cstr,
+        read_json_or_bytes,
+        write_json,
+    )
 
 # ============================================================================
 # Logging
