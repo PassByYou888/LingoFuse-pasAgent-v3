@@ -125,13 +125,22 @@ python -X utf8 src/relay_server.py --list-providers
 python -X utf8 src/relay_server.py --providers local,deepseek,openai --check
 ```
 
+接入应用中枢配置（推荐用于统一工具、权限与上下文）：
+
+```powershell
+python -X utf8 src/relay_server.py --providers local,deepseek --default-provider local --hub-config pasagent.hub.json --port 19100
+python -X utf8 src/relay_server.py --providers local --hub-config pasagent.hub.json --check
+```
+
+启用 `--hub-config` 后，中转站不再自行只连 LingoFuse，而是通过 Hub 运行时加载完整连接器（内置工具、LingoFuse、MCP stdio/HTTP、计划与记忆工具），使用 Hub 的权限策略校验服务端工具调用，并把 Hub 能力清单放进 `status()`、`/health` 和 `/v1/capabilities` 的 `hub` 字段。未配置 `--hub-config` 时保持原有 `--mcp auto|on|off` 行为不变。
+
 可选地用 `--server-api-key` 或 `PASAGENT_RELAY_API_KEY` 保护 `/v1` 接口；请求需带 `Authorization: Bearer <key>` 或 `X-API-Key`。服务默认只监听本机回环地址，不会打印或记录密钥。
 
 ## 7. 中转站接口
 
-- `GET /health`：服务、provider、MCP 状态与能力摘要。
+- `GET /health`：服务、provider、MCP 状态与能力摘要；启用 `--hub-config` 时附带 `hub` 能力清单与连接器诊断。
 - `GET /v1/models`：列出各 provider 的模型，模型 ID 使用 `provider/model` 形式，并附带能力字段。
-- `GET /v1/capabilities`：列出 provider 配置与视觉、tools、结构化输出、MCP 能力。
+- `GET /v1/capabilities`：列出 provider 配置与视觉、tools、结构化输出、MCP 能力；启用 Hub 时附带 `hub` 清单、连接器语言/传输/风险等级和已注册工具。
 - `POST /v1/chat/completions`：支持普通 JSON、SSE 流式、多模态图片、结构化输出、客户端 tools、服务端 MCP 工具循环。
 
 模型路由规则：请求的 `model` 可以是 `deepseek/deepseek-chat`、`openai/gpt-4o-mini`、`local/qwen3-vl-4b-instruct`，也可以用 `deepseek:deepseek-chat`；不带已知 provider 前缀时使用 `--default-provider`，模型名原样传给默认 provider。
@@ -166,6 +175,7 @@ python -X utf8 relay_chat_demo.py
 MCP 与智能体循环：
 
 - 中转站启动时按 `--mcp auto|on|off` 连接 LingoFuse/Pascal MCP 工具提供者；默认 `auto`，连接失败不影响普通路由。
+- 传入 `--hub-config` 时，由 Hub 运行时决定可用工具：内置工具、上下文工具、LingoFuse 以及配置的 MCP stdio/HTTP 服务都会进入服务端工具循环，并统一经过 Hub 的权限策略与审计；无审批回调的自动化流程默认拒绝 `requires_approval` 工具。
 - 普通请求默认开启 `pasagent_mcp`，会把 MCP 工具合并注入上游 `tools`。当模型返回的工具调用全部属于中转站持有的 MCP 工具时，中转站在服务端执行工具、回填 `role=tool` 消息并继续推理，直到得到最终回答。
 - 如果模型返回的工具调用属于客户端自带的 `tools`，中转站不执行，而是把 `tool_calls` 原样返回给客户端，保持标准 OpenAI 工具调用流程。
 - 请求带 `response_format` 时，`pasagent_mcp` 默认关闭，避免结构化输出与工具调用互相竞争；需要二者同时使用时，在请求里显式传 `"pasagent_mcp": true`。
