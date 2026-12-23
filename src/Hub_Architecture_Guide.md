@@ -11,7 +11,7 @@
 - HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
 - LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
 
-当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计）：
+当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计；第三阶段补齐安全与可靠执行；第四阶段补齐任务编排、子智能体、工作流与触发器）：
 
 
 - 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
@@ -61,15 +61,17 @@
 
 第三阶段，安全与可靠执行，已完成。已交付：工作区外写入默认拒绝与显式开启后的二次确认、Shell 命令白名单与元字符拦截、进程级隔离执行（净化环境变量、无 Shell argv 启动、工作区目录与超时约束）、文件写入检查点与回滚（`--checkpoints` 与 `--rollback`）、`env:`/`file:` 密钥引用与清单脱敏，以及按工具、风险、路径和命令匹配的细粒度 `allow`/`ask`/`deny` 审批规则。所有高风险操作默认拒绝，用户显式开启后才允许。
 
-第四阶段，任务编排与多智能体。在计划工具之上增加子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG，以及定时与事件触发。编排状态同样落入可审计存储。
+第四阶段，任务编排与多智能体，已完成。已交付：持久化任务记录与 JSONL 审计（`TaskStore`）、后台任务与等待/取消/恢复、命名子智能体工厂与工具子集限制、工作流 DAG（依赖拓扑、就绪节点并行、`{{input}}`/`{{nodes.<id>.answer}}`/`{{nodes.<id>.result}}` 模板、失败/取消后跳过已成功节点的恢复）、`LocalAgent` 并行只读工具调用与协作式取消，以及 interval / once / event 三类触发器与可启停调度器（`TriggerManager`）。编排状态落在工作区 `.pasagent/` 下的任务 JSON、审计 JSONL 和触发器状态 JSON 中。
 
 第五阶段，多端交互与部署。增加 TUI、Web 控制台和桌面外壳；桌面外壳如使用 Delphi 或 Lazarus，必须使用自带 UI 设计器并提交成对的设计文件与源码。随后增加多用户、租户隔离、任务队列和鉴权。
 
 第六阶段，评测与运营。补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。没有评测数据的优化不进入默认路径。
 
-## 五、第一、二、三阶段已落地模块
+## 五、第一至第四阶段已落地模块
 
-- `src/hub_contracts.py`：连接器描述与能力清单契约。
+- `src/hub_contracts.py`：连接器描述与能力清单契约，版本 `0.6.0`，能力清单新增 `orchestration` 摘要段。
+- `src/hub_orchestrator.py`：任务持久化与审计 `TaskStore`、任务并发与取消恢复 `Orchestrator`、子智能体调度、工作流 DAG 校验与执行、模板渲染，以及 `spawn_subagent`、`run_workflow`、`list_orchestration_tasks`、`get_orchestration_task`、`cancel_orchestration_task`、`resume_orchestration_task`、`list_subagents`、`list_workflows` 工具。
+- `src/hub_triggers.py`：interval / once / event 触发器校验、持久化状态、`run_due`、`emit_event`、后台调度器与 `list_hub_triggers`、`emit_hub_event`、`run_due_triggers` 工具。
 - `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略与密钥引用声明。
 - `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截、命令白名单、工作区外写入二次确认、细粒度审批规则和 JSONL 审计。
 - `src/hub_secrets.py`：`env:NAME` 与 `file:path` 密钥引用解析，清单只输出引用标签不输出明文。
@@ -77,13 +79,17 @@
 - `src/hub_execution.py`：进程级隔离执行，净化子进程环境、拒绝 Shell 元字符、显式 argv 启动与超时。
 - `src/hub_context.py`：项目规则加载、长期记忆读写与检索、计划清单工具、历史压缩。
 - `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册，HTTP headers 与 stdio env 支持密钥引用。
-- `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载。
-- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--checkpoints`、`--rollback`、`--prompt` 和 `--interactive` 入口；交互模式支持 `/health`、`/reload`、`/checkpoints` 与 `/rollback`。
+- `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载；第四阶段新增 `build_child_agent()` 隔离任务会话并按子智能体配置裁剪模型参数与工具子集，组装 `Orchestrator` 与 `TriggerManager`，健康检查和诊断输出任务、工作流、子智能体与触发状态。
+- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--checkpoints`、`--rollback`、`--prompt` 和 `--interactive` 入口；第四阶段新增 `--workflows`、`--list-tasks`、`--task`、`--cancel-task`、`--resume-task`、`--run-workflow`、`--spawn-agent`、`--agent`、`--workflow-input`、`--background`、`--triggers`、`--run-due`、`--emit-event`、`--event-payload`、`--watch-triggers`；交互模式支持 `/tasks`、`/task`、`/cancel`、`/resume`、`/workflows`、`/workflow`、`/triggers` 与 `/run-due`。
+- `src/local_agent.py`：第四阶段新增 `AgentConfig.parallel_tool_calls` 与 `max_parallel_tool_calls`，对同一波多个只读工具并行执行，并支持 `run_turn(..., cancel_event=...)` 协作式取消（步骤间与工具执行前检查）。
+- `src/hub_config.py`：新增 `orchestration` 段解析与校验（`enabled`、`auto_start_triggers`、任务/审计/触发器状态路径、并发上限、`subagents`、`workflows`、`triggers`），工作流环与触发器引用在加载配置时即拒绝。
+- `tests/test_hub_orchestration.py`：任务持久化与审计、后台取消与恢复、工作流并行 DAG 与工具节点、失败/取消恢复跳过已成功节点、触发器 interval/once/event 与调度器、编排工具权限门禁、HubRuntime 与 CLI 集成测试。
 - `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册与权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单；新增 `--fallback`、`--max-retries`、`--retry-backoff-ms`、`--rate-limit-rpm`，暴露 `/v1/stats`，响应附带 `pasagent.gateway`。
 - `src/relay_gateway.py`：纯标准库重试策略、滑动窗口限流器、令牌用量归一化与网关统计器。
 - `pasagent.hub.example.json`：可直接复制修改的示例配置，含完整 `security` 段。
 - `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
 - `tests/test_hub_security.py`：工作区外写入、命令白名单、细粒度审批、密钥引用、检查点回滚和隔离执行测试。
+- `tests/test_local_agent.py`：新增并行只读工具调用与取消事件测试。
 - `tests/test_relay_gateway.py`：重试、fallback、限流、流式首包前容错、工具副作用保护、令牌统计与 CLI 配置测试。
 
 ## 六、配置与使用示例
@@ -161,11 +167,31 @@ python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --health
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --checkpoints
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --rollback cp_20261223_120000_ab12cd34
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查工作区状态"
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --workflows
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --list-tasks
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --task task_20261223_120000_ab12cd34
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --cancel-task task_20261223_120000_ab12cd34
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --resume-task task_20261223_120000_ab12cd34
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --run-workflow research_brief --workflow-input "主题"
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --spawn-agent "分析项目结构" --agent researcher --background
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --triggers
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --run-due
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --emit-event task.failed --event-payload "{\"task\":\"demo\"}"
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --watch-triggers
 python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.json --check
 python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasagent.hub.json --fallback deepseek/deepseek-chat --max-retries 2 --rate-limit-rpm 60 --check
 ```
 
-交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接；输入 `/checkpoints` 查看写入检查点，输入 `/rollback CHECKPOINT_ID` 回滚到指定检查点的文件状态。
+交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接；输入 `/checkpoints` 查看写入检查点，输入 `/rollback CHECKPOINT_ID` 回滚到指定检查点的文件状态。第四阶段交互命令：`/tasks`、`/task TASK_ID`、`/cancel TASK_ID`、`/resume TASK_ID`、`/workflows`、`/workflow NAME [输入]`、`/triggers` 与 `/run-due`。
+
+第四阶段编排配置说明：
+
+- `orchestration.enabled` 默认为 `true`。禁用后不创建编排器、不注册编排工具，`--workflows` 等命令返回未启用。
+- `orchestration.subagents.<name>` 可配置 `description`、`profile`、`system_prompt`、`model`、`max_steps`、`max_tool_calls`、`max_tool_result_chars`、`parallel_tool_calls`、`max_parallel_tool_calls`、`temperature`、`max_tokens`、`enable_tools`、`json_output`、`response_format` 与 `tools`。每个任务获得全新会话与轨迹，避免并发会话串线；`tools` 是白名单子集，引用未知工具会被拒绝；子智能体共享 Hub 的模型网关凭据与策略。
+- `orchestration.workflows.<name>.nodes` 支持 `agent` 与 `tool` 节点，`depends_on` 定义 DAG 依赖，拓扑就绪节点按 `max_parallel_nodes` 并行执行；模板变量支持 `{{input}}`、`{{nodes.<id>.answer}}`、`{{nodes.<id>.result}}` 及 `output` 模板。工作流或任务失败/取消后可用恢复接口继续，已成功节点不会重复执行。
+- `orchestration.triggers` 支持 `interval`（`every_seconds`，首次检查即触发，之后按间隔，上一次任务仍运行时跳过避免重叠）、`once`（`run_at` ISO 时间）与 `event`（`event` 名称，负载可经 `{{payload}}`、`{{event}}` 模板引用）。触发器默认 `enabled: false`，必须显式启用；`auto_start_triggers` 默认 `false`，需常驻自动调度时可用 `--watch-triggers` 或将 `auto_start_triggers` 设为 `true`。
+- 任务记录保存在 `orchestration.tasks_dir`（默认 `.pasagent/tasks`），审计事件追加到 `orchestration.audit_file`（默认 `.pasagent/orchestration.jsonl`），触发器状态写入 `orchestration.trigger_state_file`（默认 `.pasagent/triggers.json`）。
+- 并行工具调用默认关闭，可在 `agent.parallel_tool_calls` 与 `agent.max_parallel_tool_calls` 开启；只对同一波中参数解析成功且风险等级为 `read` 的工具并行执行，写/执行工具仍顺序经过权限策略与检查点。取消是协作式的：智能体在步骤间和工具执行前检查取消信号，已经阻塞在模型或外部工具调用中的请求在返回后才结束。
 
 权限模式说明：
 
@@ -208,6 +234,6 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 
 ## 八、当前边界与下一步
 
-当前不包含多租户、任务队列、容器级沙箱、自动摘要模型、子智能体和可视化界面；隔离执行目前是进程级净化与无 Shell 启动，第四阶段任务编排将在此基础上增加后台任务、取消与恢复。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+当前不包含多租户、跨机分布式任务队列、容器级沙箱、自动摘要模型、可视化界面；隔离执行目前是进程级净化与无 Shell 启动。编排任务、工作流和触发器状态均为本地文件存储，后台任务运行在当前 Python 进程的守护线程中，进程退出后运行中的任务不会自动续跑，需要恢复时可在新进程用 `--resume-task` 恢复失败或取消记录。子智能体共享 Hub 的模型网关端点与凭据，只能覆盖模型名与参数，不能为单个子智能体切换不同 provider 凭据。触发器调度器需通过 `--watch-triggers` 或 `auto_start_triggers` 显式启动，事件触发通过 `--emit-event` 或智能体工具 `emit_hub_event` 投递；MCP、LingoFuse 与 Shell/Python 的任意文件副作用不在检查点覆盖范围内。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-第三阶段已完成安全与可靠执行：工作区外写入二次确认、命令白名单、进程级隔离执行、文件写入检查点与回滚、密钥引用与清单脱敏、细粒度审批规则。下一步进入第四阶段任务编排与多智能体：子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG，以及定时与事件触发。
+第四阶段已完成任务编排与多智能体：子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG、定时与事件触发，以及可审计的本地编排存储。下一步进入第五阶段多端交互与部署：TUI、Web 控制台与桌面外壳；若使用 Delphi 或 Lazarus，必须使用官方 UI 设计器并提交成对设计文件与源码；随后再扩展多用户、租户隔离、任务队列和鉴权。
