@@ -41,6 +41,24 @@ v3 与 v2 的根本区别在于 **多模态（Multimodal）架构**。
 
 不需要懂 MCP 协议，不需要写 JSON Schema，不需要搭 HTTP 服务。
 
+## 📌 v3 当前状态
+
+**当前版本：`0.8.0` · 六阶段路线图全部完成 · 87/87 单元测试通过**
+
+pasAgent v3 已从单点协议桥接工具演进为 Python 驱动的应用中枢：统一接入本地模型、DeepSeek、OpenAI 与自定义端点，覆盖智能体循环、多模态输入、结构化输出、任务编排、多端交互与评测运营。
+
+| 能力域 | 当前能力 | 状态 |
+| --- | --- | --- |
+| 本地智能体 | 多步工具、多模态图片、结构化输出、会话持久化 | 已完成 |
+| 模型中转站 | OpenAI 兼容，多 provider 路由与工具透传 | 已完成 |
+| 应用中枢 | 配置、权限审计、检查点、记忆、计划与语言连接器 | 已完成 |
+| 任务编排 | 子智能体、工作流 DAG、后台任务、取消恢复与触发器 | 已完成 |
+| 多端交互 | CLI、HTTP API、Web 控制台与 TUI | 已完成 |
+| 部署与安全 | Bearer 鉴权、角色权限与按令牌隔离租户 | 已完成 |
+| 评测与运营 | 结构化追踪、轨迹回放、基准门禁、指标与兼容矩阵 | 已完成 |
+
+当前边界：Delphi/Lazarus 桌面外壳、跨机分布式任务队列与容器级沙箱尚未纳入；离线冒烟基准覆盖工具链路，真实模型用例可继续补充。
+
 ---
 
 ## 🆚 为什么选 pasAgent v3？—— 与 Pascal 生态其他方案的对比
@@ -49,27 +67,19 @@ Pascal 生态中已有多个 AI 智能体方案，它们在定位和适用场景
 
 ### 方案能力矩阵
 
-**从声明自动生成工具**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
-
-**⭐ 无限语言 MCP-API 生成（一份声明 → 几十种目标语言）**：❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy；pasAgent v3：✅ **v3 新增**。
-
-**服务端代管工具执行**：✅ pasAgent v3、MakerAI Suite；❌ PasClaw、MCP server Delphi、Tina4 Pascal MCP、Daofy。
-
-**客户端零改动**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
-
-**跨语言通信层**：✅ pasAgent v3；❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy。
-
-**多轮工具循环**：✅ pasAgent v3、PasClaw、MCP server Delphi、MakerAI Suite；❌ Tina4 Pascal MCP、Daofy。
-
-**会话持久化**：✅ pasAgent v3、PasClaw、MakerAI Suite；❌ MCP server Delphi、Tina4 Pascal MCP、Daofy。
-
-**🌐 多模态（Multimodal）**：❌ PasClaw、MCP server Delphi、MakerAI Suite、Tina4 Pascal MCP、Daofy；pasAgent v3：✅ **v3 新增**。
-
-**250+ 后端兼容**：✅ pasAgent v3、MakerAI Suite；❌ PasClaw、Tina4 Pascal MCP、Daofy；MCP server Delphi：有限。
-
-**预编译包**：✅ pasAgent v3、Tina4 Pascal MCP、Daofy；❌ PasClaw、MCP server Delphi、MakerAI Suite。
-
-**许可证**：pasAgent v3：**MIT**；PasClaw：开源；MCP server Delphi：Apache 2.0；MakerAI Suite：开源；Tina4 Pascal MCP：开源；Daofy：开源。
+| 能力 | pasAgent v3 | PasClaw | MCP server Delphi | MakerAI Suite | Tina4 Pascal MCP | Daofy |
+| --- | --- | --- | --- | --- | --- | --- |
+| 从声明自动生成工具 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 无限语言 MCP-API 生成 | ✅（v3 新增） | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 服务端代管工具执行 | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| 客户端零改动 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 跨语言通信层 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 多轮工具循环 | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| 会话持久化 | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
+| 多模态 | ✅（v3 新增） | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 250+ 后端兼容 | ✅ | ❌ | 有限 | ✅ | ❌ | ❌ |
+| 预编译包 | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| 许可证 | MIT | 开源 | Apache 2.0 | 开源 | 开源 | 开源 |
 
 ### 一句话对比
 
@@ -571,6 +581,8 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 
 **[`relay_server`](src/relay_server.py)**：🔀 **pasAgent HTTP 中转站**（对客户端统一协议，可接本地模型、DeepSeek、OpenAI，支持结构化输出、多模态、MCP 工具循环，以及超时重试、fallback、限流与令牌统计）；需要统一模型中转与多 provider 路由的你（使用说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)）。
 
+**[`pasagent_hub`](src/pasagent_hub.py)**：🧭 **pasAgent 应用中枢**（统一配置、模型/工具/MCP 与 LingoFuse 连接器、权限审计、检查点、记忆与计划、任务编排、工作流、触发器、多端接口与评测运营）；把 pasAgent 作为长期应用中枢运行与扩展的你（架构契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)）。
+
 ### 开发工具
 
 **[MCP-API 生成器](https://github.com/PassByYou888/LingoFuse-Tools)**：⭐ **无限语言代码生成器**（独立仓库）；要生成工具提供者的你。
@@ -717,12 +729,10 @@ git clone --recursive https://github.com/PassByYou888/LingoFuse.git
 
 > **提示**：预编译包已内置所需动态库，**无需单独安装**。预编译包内包含：
 >
-> | 类别 | 文件 |
-> |------|------|
-> | LingoFuse 核心 | `LingoFuse32.dll` / `LingoFuse64.dll` |
-> | IPC 依赖 | `z_ipc_32.dll` / `z_ipc_64.dll`（及调试版 `z_ipc_32d.dll` / `z_ipc_64d.dll`） |
-> | 内存分配器 | `mimalloc32.dll` / `mimalloc64.dll` / `mimalloc-redirect.dll` / `mimalloc-redirect32.dll` |
-> | 应用 EXE | `mcp_api_tool.exe` / `llm_proxy_tool.exe` / `llm_proxy.exe` / `llm_client_v3`（GUI 为 `llm_tool_v3.exe`） / `llm_service.exe` / `llm_test.exe` / `pascal_agent_service.exe` / `pascal_agent_api.exe` / `mcp_api_proxy.exe` / `bridge.exe` / `HealthCheck.exe` |
+> - **LingoFuse 核心**：`LingoFuse32.dll` / `LingoFuse64.dll`
+> - **IPC 依赖**：`z_ipc_32.dll` / `z_ipc_64.dll`（及调试版 `z_ipc_32d.dll` / `z_ipc_64d.dll`）
+> - **内存分配器**：`mimalloc32.dll` / `mimalloc64.dll` / `mimalloc-redirect.dll` / `mimalloc-redirect32.dll`
+> - **应用 EXE**：`mcp_api_tool.exe` / `llm_proxy_tool.exe` / `llm_proxy.exe` / `llm_client_v3`（GUI 为 `llm_tool_v3.exe`） / `llm_service.exe` / `llm_test.exe` / `pascal_agent_service.exe` / `pascal_agent_api.exe` / `mcp_api_proxy.exe` / `bridge.exe` / `HealthCheck.exe`
 >
 > **MCP-API 生成器请从 [LingoFuse-Tools](https://github.com/PassByYou888/LingoFuse-Tools) 仓库获取。**
 
