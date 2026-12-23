@@ -170,7 +170,7 @@ class Phase6EvaluationTests(unittest.TestCase):
         self.assertEqual(config.evaluation_pricing["default"]["prompt_per_1k"], 0.001)
         self.assertEqual(config.evaluation_gate["max_failures"], 0)
         manifest = config.manifest()
-        self.assertEqual(manifest["hub_version"], "0.8.0")
+        self.assertEqual(manifest["hub_version"], "0.9.0")
         self.assertIn("evaluation", manifest)
         self.assertEqual(manifest["evaluation"]["trace_file"], str(config.evaluation_trace_file))
         self.assertIn("gate", manifest["evaluation"])
