@@ -66,6 +66,23 @@ except ImportError:
     LanguageConnectionError = Exception
     LanguageCallError = Exception
 
+try:
+    from providers import (
+        ProviderConfigError,
+        normalize_provider_name,
+        normalize_response_format,
+        resolve_capabilities,
+        resolve_provider,
+    )
+    _HAS_PROVIDERS = True
+except ImportError:
+    _HAS_PROVIDERS = False
+    ProviderConfigError = RuntimeError  # type: ignore
+    normalize_provider_name = lambda value: value or "local"  # type: ignore
+    normalize_response_format = None  # type: ignore
+    resolve_capabilities = None  # type: ignore
+    resolve_provider = None  # type: ignore
+
 
 DEFAULT_ENDPOINT = "ipc:llm_service"
 DEFAULT_APP_NAME = "LLM_Service"
@@ -167,6 +184,7 @@ class ProxyConfig:
         self.app_name: str = DEFAULT_APP_NAME
         self.notify_api: str = DEFAULT_NOTIFY_API
 
+        self.provider: str = "local"
         self.backend_url: str = DEFAULT_BACKEND_URL
         self.backend_model: str = DEFAULT_BACKEND_MODEL
         self.backend_key: str = DEFAULT_BACKEND_KEY
@@ -763,6 +781,7 @@ class LLMProxyToolService:
             "code": 0,
             "status": "ok",
             "server_kind": SERVER_KIND,
+            "provider": CONFIG.provider,
             "backend_url": CONFIG.backend_url,
             "backend_model": resolved or CONFIG.backend_model,
             "backend_auth_header": CONFIG.backend_auth_header,
@@ -858,6 +877,10 @@ class LLMProxyToolService:
         force_final_round = False
 
         response_format_active = "response_format" in options
+        raw_response_format = options.get("response_format")
+        provider_caps = None
+        if _HAS_PROVIDERS and resolve_capabilities is not None:
+            provider_caps = resolve_capabilities(CONFIG.provider, model)
 
         try:
             for round_idx in range(CONFIG.max_tool_rounds):
@@ -885,6 +908,53 @@ class LLMProxyToolService:
                 )
 
                 round_options = dict(options)
+
+                if (
+                    raw_response_format is not None
+                    and _HAS_PROVIDERS
+                    and normalize_response_format is not None
+                    and provider_caps is not None
+                ):
+                    try:
+                        normalized_rf, normalized_messages = (
+                            normalize_response_format(
+                                CONFIG.provider,
+                                raw_response_format,
+                                messages,
+                                supports_json_schema=provider_caps.json_schema,
+                            )
+                        )
+                    except ProviderConfigError as rf_error:
+                        logger.error(
+                            "Task %s: invalid response_format: %s",
+                            task_id, rf_error,
+                        )
+                        self._emit(sess, {
+                            "type": "error",
+                            "session_id": sess.session_id,
+                            "message": f"response_format invalid: {rf_error}",
+                        })
+                        self._emit(sess, {
+                            "type": "finish",
+                            "session_id": sess.session_id,
+                            "reason": "error",
+                        })
+                        sess.end_run()
+                        return
+                    messages = normalized_messages
+                    if normalized_rf is None:
+                        round_options.pop("response_format", None)
+                    else:
+                        round_options["response_format"] = normalized_rf
+                        if normalized_rf.get("type") != raw_response_format.get("type"):
+                            logger.info(
+                                "Task %s: response_format.type downgraded %s -> %s "
+                                "for provider=%s",
+                                task_id,
+                                raw_response_format.get("type"),
+                                normalized_rf.get("type"),
+                                CONFIG.provider,
+                            )
 
                 if tools_available and not is_final_round:
                     round_options["tools"] = self._openai_tools_cache
@@ -1885,24 +1955,32 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--provider",
+        default=os.environ.get("LLM_PROXY_PROVIDER", ""),
+        metavar="NAME",
+        help="模型服务 preset：local / deepseek / openai / custom；"
+             "默认 local。CLI 的 --backend-url/--backend-model/--backend-key "
+             "仍可覆盖 preset 或旧的环境变量。",
+    )
+    parser.add_argument(
         "--backend-url",
-        default=os.environ.get("LLM_PROXY_BACKEND_URL", DEFAULT_BACKEND_URL),
+        default=None,
         metavar="URL",
         help="Base URL of the OpenAI-compatible backend. "
-             "Default: http://127.0.0.1:1234/v1",
+             "Default: provider preset (local = http://127.0.0.1:1234/v1)",
     )
     parser.add_argument(
         "--backend-model",
-        default=os.environ.get("LLM_PROXY_BACKEND_MODEL",
-                               DEFAULT_BACKEND_MODEL),
+        default=None,
         metavar="ID",
-        help="Model id sent to the backend. Empty = auto-discover.",
+        help="Model id sent to the backend. Empty = auto-discover "
+             "(or provider default model).",
     )
     parser.add_argument(
         "--backend-key",
-        default=os.environ.get("LLM_PROXY_BACKEND_KEY", DEFAULT_BACKEND_KEY),
+        default=None,
         metavar="KEY",
-        help="API key / token. Default: lm-studio",
+        help="API key / token. Default: provider preset / environment variable.",
     )
     parser.add_argument(
         "--backend-key-file",
@@ -2098,9 +2176,48 @@ def _init_global_config(args) -> None:
     CONFIG.app_name = args.app_name
     CONFIG.notify_api = args.notify_api
 
-    CONFIG.backend_url = args.backend_url.rstrip("/")
-    CONFIG.backend_model = args.backend_model
-    CONFIG.backend_key = args.backend_key
+    provider_name = (
+        args.provider
+        or os.environ.get("LLM_PROXY_PROVIDER", "")
+        or "local"
+    )
+    # Legacy LLM_PROXY_BACKEND_* environment variables and CLI flags act as
+    # explicit overrides on top of the provider preset.
+    legacy_url = (
+        args.backend_url
+        or os.environ.get("LLM_PROXY_BACKEND_URL")
+        or None
+    )
+    legacy_model = (
+        args.backend_model
+        or os.environ.get("LLM_PROXY_BACKEND_MODEL")
+        or None
+    )
+    legacy_key = (
+        args.backend_key
+        or os.environ.get("LLM_PROXY_BACKEND_KEY")
+        or None
+    )
+    if _HAS_PROVIDERS and resolve_provider is not None:
+        try:
+            resolved = resolve_provider(
+                provider_name,
+                base_url=legacy_url,
+                api_key=legacy_key,
+                model=legacy_model,
+                require_api_key=False,
+            )
+        except ProviderConfigError as e:
+            print(f"[FATAL] {e}", file=sys.stderr)
+            sys.exit(1)
+        CONFIG.provider = resolved.name
+        CONFIG.backend_url = resolved.base_url.rstrip("/")
+        CONFIG.backend_model = resolved.model
+        CONFIG.backend_key = resolved.api_key
+    else:
+        CONFIG.backend_url = (legacy_url or DEFAULT_BACKEND_URL).rstrip("/")
+        CONFIG.backend_model = legacy_model or DEFAULT_BACKEND_MODEL
+        CONFIG.backend_key = legacy_key or DEFAULT_BACKEND_KEY
     CONFIG.backend_key_file = args.backend_key_file
     CONFIG.backend_auth_header = args.backend_auth_header
     CONFIG.backend_auth_scheme = args.backend_auth_scheme
@@ -2140,6 +2257,27 @@ def _init_global_config(args) -> None:
         try:
             CONFIG.backend_key = load_key_from_file(CONFIG.backend_key_file)
         except ValueError as e:
+            print(f"[FATAL] {e}", file=sys.stderr)
+            sys.exit(1)
+    if _HAS_PROVIDERS and resolve_capabilities is not None:
+        caps = resolve_capabilities(CONFIG.provider, CONFIG.backend_model)
+        if not caps.vision and CONFIG.vision:
+            logger.warning(
+                "provider=%s 默认判定当前模型不支持图片，但 --vision 已开启；"
+                "如果后端实际不支持图片，图片请求会失败",
+                CONFIG.provider,
+            )
+        # For providers requiring an API key (deepseek/openai), fail early
+        # with an actionable message instead of at the first generate call.
+        try:
+            resolve_provider(
+                CONFIG.provider,
+                base_url=CONFIG.backend_url,
+                api_key=CONFIG.backend_key,
+                model=CONFIG.backend_model,
+                require_api_key=True,
+            )
+        except ProviderConfigError as e:
             print(f"[FATAL] {e}", file=sys.stderr)
             sys.exit(1)
 

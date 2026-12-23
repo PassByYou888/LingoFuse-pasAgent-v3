@@ -55,8 +55,35 @@ except ImportError:  # pragma: no cover - script execution fallback
         tool_result_to_text,
     )
 
+try:
+    from providers import (
+        Capabilities,
+        ProviderConfigError,
+        ResolvedProvider,
+        count_image_parts,
+        normalize_response_format,
+        parse_response_format_arg,
+        provider_env_status,
+        resolve_provider,
+        resolve_capabilities,
+        validate_structured_content,
+    )
+except ImportError:  # pragma: no cover - package import fallback
+    from .providers import (  # type: ignore
+        Capabilities,
+        ProviderConfigError,
+        ResolvedProvider,
+        count_image_parts,
+        normalize_response_format,
+        parse_response_format_arg,
+        provider_env_status,
+        resolve_provider,
+        resolve_capabilities,
+        validate_structured_content,
+    )
 
-VERSION = "0.1.0"
+
+VERSION = "0.2.0"
 
 DEFAULT_BACKEND_URL = "http://127.0.0.1:1234/v1"
 DEFAULT_API_KEY = "lm-studio"
@@ -173,7 +200,7 @@ class OpenAICompatibleClient:
             timeout=timeout_val,
         )
 
-    def list_models(self) -> List[str]:
+    def list_model_records(self) -> List[Dict[str, Any]]:
         conn = self._connect(timeout=15)
         try:
             conn.request(
@@ -192,14 +219,108 @@ class OpenAICompatibleClient:
             except json.JSONDecodeError as exc:
                 raise BackendError(f"后端 /models 返回非 JSON：{body[:300]}") from exc
             data = payload.get("data") if isinstance(payload, dict) else None
-            models: List[str] = []
+            records: List[Dict[str, Any]] = []
             if isinstance(data, list):
                 for item in data:
                     if isinstance(item, dict) and isinstance(item.get("id"), str):
-                        models.append(item["id"])
-            return sorted(set(models))
+                        records.append(item)
+            return records
         except (OSError, socket.timeout) as exc:
-            raise BackendError(f"无法连接本地模型后端 {self.base_url}：{exc}") from exc
+            raise BackendError(f"无法连接模型后端 {self.base_url}：{exc}") from exc
+        finally:
+            conn.close()
+
+    def list_models(self) -> List[str]:
+        records = self.list_model_records()
+        models = [str(r.get("id")) for r in records if isinstance(r.get("id"), str)]
+        return sorted(set(models))
+
+    def _build_payload(
+        self,
+        model: str,
+        messages: List[Dict[str, Any]],
+        *,
+        stream: bool,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        tool_choice: Optional[str] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": stream,
+        }
+        if tools:
+            payload["tools"] = tools
+            if tool_choice:
+                payload["tool_choice"] = tool_choice
+        if temperature is not None:
+            payload["temperature"] = float(temperature)
+        if max_tokens is not None:
+            payload["max_tokens"] = int(max_tokens)
+        if response_format:
+            payload["response_format"] = response_format
+        return payload
+
+    def chat_completion(
+        self,
+        model: str,
+        messages: List[Dict[str, Any]],
+        *,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        tool_choice: Optional[str] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Non-streaming chat completion returning message/finish_reason/usage."""
+        payload = self._build_payload(
+            model,
+            messages,
+            stream=False,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tool_choice=tool_choice,
+            response_format=response_format,
+        )
+        raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        conn = self._connect()
+        try:
+            conn.request(
+                "POST",
+                self._path("/chat/completions"),
+                body=raw_body,
+                headers=self._headers("application/json"),
+            )
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8", errors="replace")
+            if resp.status < 200 or resp.status >= 300:
+                raise BackendError(
+                    f"后端 /chat/completions 返回 HTTP {resp.status}：{body[:800]}"
+                )
+            try:
+                parsed = json.loads(body)
+            except json.JSONDecodeError as exc:
+                raise BackendError(f"后端返回非 JSON：{body[:300]}") from exc
+            if isinstance(parsed, dict) and parsed.get("error"):
+                raise BackendError(f"模型后端错误：{parsed.get('error')}")
+            choices = parsed.get("choices") if isinstance(parsed, dict) else None
+            if not isinstance(choices, list) or not choices:
+                raise BackendError(f"后端响应缺少 choices：{body[:300]}")
+            choice = choices[0] if isinstance(choices[0], dict) else {}
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                message = {}
+            return {
+                "message": message,
+                "finish_reason": choice.get("finish_reason") or "stop",
+                "usage": parsed.get("usage") if isinstance(parsed, dict) else None,
+            }
+        except (OSError, socket.timeout) as exc:
+            raise BackendError(f"连接模型后端失败：{exc}") from exc
         finally:
             conn.close()
 
@@ -212,20 +333,18 @@ class OpenAICompatibleClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
         tool_choice: Optional[str] = None,
+        response_format: Optional[Dict[str, Any]] = None,
     ) -> Iterable[Dict[str, Any]]:
-        payload: Dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-        }
-        if tools:
-            payload["tools"] = tools
-            if tool_choice:
-                payload["tool_choice"] = tool_choice
-        if temperature is not None:
-            payload["temperature"] = float(temperature)
-        if max_tokens is not None:
-            payload["max_tokens"] = int(max_tokens)
+        payload = self._build_payload(
+            model,
+            messages,
+            stream=True,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tool_choice=tool_choice,
+            response_format=response_format,
+        )
 
         raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         conn = self._connect()
@@ -526,9 +645,11 @@ class AgentSession:
 
 @dataclass
 class AgentConfig:
-    backend_url: str = DEFAULT_BACKEND_URL
+    backend_url: str = ""
     model: str = ""
-    api_key: str = DEFAULT_API_KEY
+    api_key: str = ""
+    provider: str = "local"
+    vision_override: Optional[bool] = None
     timeout: int = DEFAULT_TIMEOUT
     profile: str = "general"
     system_prompt: str = ""
@@ -538,6 +659,7 @@ class AgentConfig:
     allow_python: bool = False
     allow_shell: bool = False
     enable_mcp: bool = False
+    mcp_mode: str = "off"
     mcp_endpoint: str = "ipc:agent"
     mcp_timeout_ms: int = 5000
     mcp_reg_agent_app: str = "local_agent"
@@ -550,6 +672,7 @@ class AgentConfig:
     max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+    response_format: Optional[Dict[str, Any]] = None
     image_detail: str = DEFAULT_IMAGE_DETAIL
     session_file: str = ""
     persist_images: bool = False
@@ -563,19 +686,31 @@ class AgentResult:
     ok: bool
     answer: str
     model: str
+    provider: str = ""
     steps: int = 0
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     error: str = ""
+    structured_ok: Optional[bool] = None
+    structured_error: str = ""
+    capabilities: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "ok": self.ok,
             "answer": self.answer,
             "model": self.model,
+            "provider": self.provider,
             "steps": self.steps,
             "tool_calls": self.tool_calls,
             "error": self.error,
         }
+        if self.structured_ok is not None:
+            out["structured_ok"] = self.structured_ok
+        if self.structured_error:
+            out["structured_error"] = self.structured_error
+        if self.capabilities:
+            out["capabilities"] = self.capabilities
+        return out
 
 
 def build_system_prompt(config: AgentConfig, workspace: Path) -> str:
@@ -614,13 +749,38 @@ class LocalAgent:
         self.workspace = Path(config.workspace).expanduser().resolve()
         if not self.workspace.exists() or not self.workspace.is_dir():
             raise AgentError(f"工作区不存在或不是目录：{config.workspace}")
+
+        try:
+            resolved = resolve_provider(
+                config.provider,
+                base_url=config.backend_url or None,
+                api_key=config.api_key or None,
+                model=config.model or None,
+                require_api_key=(client is None),
+            )
+        except ProviderConfigError as exc:
+            raise AgentError(str(exc)) from exc
+        self.provider: ResolvedProvider = resolved
+        self.provider_name = resolved.name
+        self.backend_url = resolved.base_url
+        self.api_key = resolved.api_key
+        self.model = resolved.model or config.model or ""
+        self.capabilities: Capabilities = resolve_capabilities(
+            resolved.name,
+            self.model,
+            vision_override=config.vision_override,
+            tools_override=bool(config.enable_tools),
+        )
         self.client = client or OpenAICompatibleClient(
-            config.backend_url,
-            config.api_key,
+            resolved.base_url,
+            resolved.api_key,
             timeout=config.timeout,
         )
         self.system_prompt = build_system_prompt(config, self.workspace)
         self.registry = registry if registry is not None else ToolRegistry()
+        self.mcp_mode = (config.mcp_mode or ("on" if config.enable_mcp else "off")).lower()
+        if self.mcp_mode not in ("auto", "on", "off"):
+            raise AgentError(f"无效 mcp_mode：{self.mcp_mode}；可选 auto/on/off")
         self.mcp_info: Optional[Dict[str, Any]] = None
         if config.enable_tools and registry is None:
             register_builtin_tools(
@@ -630,16 +790,29 @@ class LocalAgent:
                 allow_python=config.allow_python,
                 allow_shell=config.allow_shell,
             )
-            if config.enable_mcp:
-                self.mcp_info = add_mcp_tools(
-                    self.registry,
-                    endpoint=config.mcp_endpoint,
-                    timeout_ms=config.mcp_timeout_ms,
-                    reg_agent_app_name=config.mcp_reg_agent_app,
-                    tool_provider_app=config.mcp_tool_provider_app,
-                    agent_main_api=config.mcp_agent_main_api,
-                    agent_log_api=config.mcp_agent_log_api,
-                )
+            if self.mcp_mode != "off":
+                mcp_timeout = config.mcp_timeout_ms
+                if self.mcp_mode == "auto":
+                    mcp_timeout = min(mcp_timeout, 1500)
+                try:
+                    self.mcp_info = add_mcp_tools(
+                        self.registry,
+                        endpoint=config.mcp_endpoint,
+                        timeout_ms=mcp_timeout,
+                        reg_agent_app_name=config.mcp_reg_agent_app,
+                        tool_provider_app=config.mcp_tool_provider_app,
+                        agent_main_api=config.mcp_agent_main_api,
+                        agent_log_api=config.mcp_agent_log_api,
+                    )
+                except Exception as exc:
+                    self.mcp_info = {
+                        "ok": False,
+                        "connected": False,
+                        "middleware": None,
+                        "registered": [],
+                        "skipped": [],
+                        "warning": f"未连接 MCP 工具提供者：{exc}",
+                    }
         self.session_file = Path(config.session_file).expanduser() if config.session_file else None
         if session is not None:
             self.session = session
@@ -647,13 +820,31 @@ class LocalAgent:
             self.session = AgentSession.load(self.session_file)
         else:
             self.session = AgentSession()
-        self.model = config.model or ""
         self._event_callback: Optional[Callable[[Dict[str, Any]], None]] = None
+
+    def refresh_capabilities(
+        self,
+        *,
+        model_records: Optional[List[Dict[str, Any]]] = None,
+    ) -> Capabilities:
+        self.capabilities = resolve_capabilities(
+            self.provider_name,
+            self.model,
+            model_records=model_records,
+            vision_override=self.config.vision_override,
+            tools_override=bool(self.config.enable_tools),
+        )
+        return self.capabilities
 
     def resolve_model(self) -> str:
         if self.model:
             return self.model
-        models = self.client.list_models()
+        records: List[Dict[str, Any]] = []
+        if hasattr(self.client, "list_model_records"):
+            records = self.client.list_model_records()  # type: ignore[attr-defined]
+            models = [str(r.get("id")) for r in records if isinstance(r.get("id"), str)]
+        else:
+            models = self.client.list_models()
         candidates = [
             m for m in models
             if "embed" not in m.lower()
@@ -663,11 +854,41 @@ class LocalAgent:
         ]
         if not candidates:
             raise BackendError(
-                "后端没有可用对话模型；请先用 lms load <model> 加载模型，"
-                "或通过 --model 显式指定。"
+                "后端没有可用对话模型；请先加载模型，或通过 --model 显式指定。"
             )
         self.model = candidates[0]
+        self.refresh_capabilities(model_records=records)
         return self.model
+
+    def _structured_fields(self, answer: str) -> Tuple[Optional[bool], str]:
+        if not self.config.response_format:
+            return None, ""
+        ok, _parsed, error = validate_structured_content(answer, self.config.response_format)
+        return ok, error
+
+    def _make_result(
+        self,
+        *,
+        ok: bool,
+        answer: str,
+        steps: int,
+        tool_records: List[Dict[str, Any]],
+        error: str = "",
+        structured_ok: Optional[bool] = None,
+        structured_error: str = "",
+    ) -> AgentResult:
+        return AgentResult(
+            ok=ok,
+            answer=answer,
+            model=self.model,
+            provider=self.provider_name,
+            steps=steps,
+            tool_calls=tool_records,
+            error=error,
+            structured_ok=structured_ok,
+            structured_error=structured_error,
+            capabilities=self.capabilities.to_dict(),
+        )
 
     def tool_descriptions(self) -> List[Dict[str, str]]:
         return [
@@ -703,6 +924,23 @@ class LocalAgent:
         self._event_callback = on_event
         self._emit({"type": "turn_start"})
         self.resolve_model()
+        images = [p for p in (image_paths or []) if p]
+        if images and self.capabilities.vision is False:
+            message = (
+                f"当前 provider={self.provider_name} / model={self.model or '(auto)'} "
+                "不支持图片多模态输入。"
+                "请改用支持视觉的 provider/model（例如 openai 或 local 视觉模型），"
+                "或使用 --vision 显式覆盖能力判断。"
+            )
+            result = self._make_result(
+                ok=False,
+                answer="",
+                steps=0,
+                tool_records=[],
+                error=message,
+            )
+            self._emit({"type": "error", "message": message})
+            return result
         try:
             content = build_user_content(
                 self.workspace,
@@ -711,10 +949,11 @@ class LocalAgent:
                 detail=self.config.image_detail,
             )
         except Exception as exc:
-            result = AgentResult(
+            result = self._make_result(
                 ok=False,
                 answer="",
-                model=self.model,
+                steps=0,
+                tool_records=[],
                 error=str(exc),
             )
             self._emit({"type": "error", "message": str(exc)})
@@ -736,6 +975,20 @@ class LocalAgent:
                 {"role": "system", "content": self.system_prompt},
                 *self.session.messages,
             ]
+            effective_messages = messages
+            effective_response_format: Optional[Dict[str, Any]] = None
+            if self.config.response_format:
+                try:
+                    effective_response_format, effective_messages = normalize_response_format(
+                        self.provider_name,
+                        self.config.response_format,
+                        messages,
+                        supports_json_schema=self.capabilities.json_schema,
+                    )
+                except ProviderConfigError as exc:
+                    last_error = str(exc)
+                    self._emit({"type": "error", "message": last_error})
+                    break
             tools = (
                 self.registry.openai_tools()
                 if self.config.enable_tools and self.registry.names() and not is_last_step
@@ -746,6 +999,9 @@ class LocalAgent:
                 "step": steps,
                 "max_steps": max_steps,
                 "tools": bool(tools),
+                "provider": self.provider_name,
+                "model": self.model,
+                "response_format": bool(effective_response_format),
             })
             content_parts: List[str] = []
             reasoning_parts: List[str] = []
@@ -753,11 +1009,12 @@ class LocalAgent:
             try:
                 for event in self.client.stream_chat(
                     self.model,
-                    messages,
+                    effective_messages,
                     tools=tools,
                     tool_choice="auto" if tools else None,
                     temperature=self.config.temperature,
                     max_tokens=self.config.max_tokens,
+                    response_format=effective_response_format,
                 ):
                     etype = event.get("type")
                     if etype == "content":
@@ -780,12 +1037,16 @@ class LocalAgent:
                 final_answer = content_text
                 self.session.add_assistant(final_answer)
                 self._save_session()
-                result = AgentResult(
-                    ok=True,
+                structured_ok, structured_error = self._structured_fields(final_answer)
+                ok = structured_ok is not False
+                result = self._make_result(
+                    ok=ok,
                     answer=final_answer,
-                    model=self.model,
                     steps=steps,
-                    tool_calls=tool_records,
+                    tool_records=tool_records,
+                    error="" if ok else structured_error,
+                    structured_ok=structured_ok,
+                    structured_error=structured_error,
                 )
                 self._emit({"type": "turn_end", "result": result.to_dict()})
                 return result
@@ -861,23 +1122,36 @@ class LocalAgent:
                 })
 
         self._save_session()
+        structured_ok, structured_error = self._structured_fields(final_answer)
         if last_error:
-            result = AgentResult(
+            result = self._make_result(
                 ok=False,
                 answer=final_answer,
-                model=self.model,
                 steps=steps,
-                tool_calls=tool_records,
+                tool_records=tool_records,
                 error=last_error,
+                structured_ok=structured_ok,
+                structured_error=structured_error,
+            )
+        elif structured_ok is False:
+            result = self._make_result(
+                ok=False,
+                answer=final_answer,
+                steps=steps,
+                tool_records=tool_records,
+                error=structured_error,
+                structured_ok=False,
+                structured_error=structured_error,
             )
         else:
-            result = AgentResult(
+            result = self._make_result(
                 ok=bool(final_answer),
                 answer=final_answer,
-                model=self.model,
                 steps=steps,
-                tool_calls=tool_records,
+                tool_records=tool_records,
                 error="" if final_answer else "模型没有返回内容",
+                structured_ok=structured_ok,
+                structured_error=structured_error,
             )
         self._emit({"type": "turn_end", "result": result.to_dict()})
         return result
@@ -937,9 +1211,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--version", action="version", version=f"pasAgent local agent {VERSION}")
-    parser.add_argument("--backend-url", default=os.environ.get("PASAGENT_BACKEND_URL", DEFAULT_BACKEND_URL))
-    parser.add_argument("--model", default=os.environ.get("PASAGENT_MODEL", ""))
-    parser.add_argument("--api-key", default=os.environ.get("PASAGENT_API_KEY", DEFAULT_API_KEY))
+    parser.add_argument(
+        "--provider",
+        default=os.environ.get("PASAGENT_PROVIDER", "local"),
+        help="模型服务 preset：local / deepseek / openai / custom（可用别名）",
+    )
+    parser.add_argument(
+        "--backend-url",
+        default=None,
+        help="覆盖 provider 的后端 URL；不给则使用 provider 默认地址或环境变量",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="模型名；不给则使用 provider 默认模型或自动发现",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="覆盖 provider 的 API Key；不给则读取对应环境变量",
+    )
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--profile", choices=sorted(PROFILES), default=os.environ.get("PASAGENT_PROFILE", "general"))
     parser.add_argument("--system", default="", help="附加系统指令")
@@ -948,18 +1239,45 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-tools", action="store_true", help="关闭全部工具，退化为纯对话")
     parser.add_argument("--allow-python", action="store_true", help="允许 run_python 工具")
     parser.add_argument("--allow-shell", action="store_true", help="允许 run_command 工具")
-    parser.add_argument("--enable-mcp", action="store_true", help="挂载 LingoFuse/Pascal MCP 工具")
+    parser.add_argument(
+        "--mcp",
+        choices=["auto", "on", "off"],
+        default=os.environ.get("PASAGENT_MCP", "auto").lower(),
+        help="MCP 工具接入：auto=可用则接入，on=必须尝试并报告警告，off=关闭（默认 auto）",
+    )
+    parser.add_argument(
+        "--enable-mcp",
+        dest="mcp",
+        action="store_const",
+        const="on",
+        help="等价于 --mcp on（保留旧参数）",
+    )
+    parser.add_argument(
+        "--no-mcp",
+        dest="mcp",
+        action="store_const",
+        const="off",
+        help="关闭 MCP 工具（等价于 --mcp off）",
+    )
     parser.add_argument("--mcp-endpoint", default="ipc:agent")
     parser.add_argument("--mcp-timeout-ms", type=int, default=5000)
     parser.add_argument("--mcp-reg-agent-app", default="local_agent")
     parser.add_argument("--mcp-tool-provider-app", default="agent_main_app")
     parser.add_argument("--mcp-agent-main-api", default="agent_main")
     parser.add_argument("--mcp-agent-log-api", default="agent_log")
+    parser.add_argument("--vision", dest="vision_override", action="store_true", help="显式声明当前模型支持图片")
+    parser.add_argument("--no-vision", dest="vision_override", action="store_false", help="显式声明当前模型不支持图片")
+    parser.set_defaults(vision_override=None)
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--max-tool-calls", type=int, default=DEFAULT_MAX_TOOL_CALLS)
     parser.add_argument("--max-tool-result-chars", type=int, default=DEFAULT_MAX_TOOL_RESULT_CHARS)
     parser.add_argument("--temperature", type=float, default=None)
     parser.add_argument("--max-tokens", type=int, default=None)
+    parser.add_argument(
+        "--response-format",
+        default=None,
+        help="结构化输出：json_object、JSON 字符串或 @文件（OpenAI response_format）",
+    )
     parser.add_argument("--image", action="append", default=[], help="用户图片路径，可重复传入")
     parser.add_argument("--image-detail", choices=["auto", "low", "high"], default=DEFAULT_IMAGE_DETAIL)
     parser.add_argument("--prompt", default=None, help="单次执行提示词；不传则进入交互式会话")
@@ -968,7 +1286,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trace-file", default="", help="把工具调用轨迹追加写入 JSONL 文件")
     parser.add_argument("--json", action="store_true", help="最终结果输出纯 JSON")
     parser.add_argument("--show-thinking", action="store_true", help="在 stderr 展示模型 reasoning 内容")
-    parser.add_argument("--list-models", action="store_true", help="列出本地后端模型")
+    parser.add_argument("--list-providers", action="store_true", help="列出内置 provider preset 与配置状态")
+    parser.add_argument("--list-models", action="store_true", help="列出当前 provider 后端模型与能力")
     parser.add_argument("--list-tools", action="store_true", help="列出当前可用工具（含 MCP 若已开启）")
     return parser
 
@@ -1055,10 +1374,31 @@ def _print_tools(agent: LocalAgent) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if args.list_providers:
+        print(json.dumps({
+            "ok": True,
+            "providers": provider_env_status(),
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    try:
+        resolved = resolve_provider(
+            args.provider,
+            base_url=args.backend_url,
+            api_key=args.api_key,
+            model=args.model,
+        )
+        response_format = parse_response_format_arg(args.response_format)
+    except ProviderConfigError as exc:
+        sys.stderr.write(f"[agent] 配置错误：{exc}\n")
+        return 2
+
     config = AgentConfig(
-        backend_url=args.backend_url,
-        model=args.model,
-        api_key=args.api_key,
+        backend_url=resolved.base_url,
+        model=resolved.model,
+        api_key=resolved.api_key,
+        provider=resolved.name,
+        vision_override=args.vision_override,
         timeout=args.timeout,
         profile=args.profile,
         system_prompt=args.system,
@@ -1067,7 +1407,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         read_only=args.read_only,
         allow_python=args.allow_python,
         allow_shell=args.allow_shell,
-        enable_mcp=args.enable_mcp,
+        enable_mcp=args.mcp != "off",
+        mcp_mode=args.mcp,
         mcp_endpoint=args.mcp_endpoint,
         mcp_timeout_ms=args.mcp_timeout_ms,
         mcp_reg_agent_app=args.mcp_reg_agent_app,
@@ -1079,6 +1420,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_tool_result_chars=args.max_tool_result_chars,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
+        response_format=response_format,
         image_detail=args.image_detail,
         session_file=args.session_file,
         persist_images=args.persist_images,
@@ -1093,11 +1435,38 @@ def main(argv: Optional[List[str]] = None) -> int:
                 config.api_key,
                 timeout=config.timeout,
             )
-            models = client.list_models()
-            print(json.dumps({"ok": True, "models": models}, ensure_ascii=False, indent=2))
+            records = client.list_model_records()
+            models = sorted({
+                str(r.get("id")) for r in records
+                if isinstance(r.get("id"), str)
+            })
+            probe_model = resolved.model
+            if not probe_model and models:
+                chat_models = [
+                    m for m in models
+                    if "embed" not in m.lower()
+                    and "rerank" not in m.lower()
+                    and "whisper" not in m.lower()
+                    and "asr" not in m.lower()
+                ]
+                probe_model = (chat_models or models)[0]
+            caps = resolve_capabilities(
+                resolved.name,
+                probe_model,
+                model_records=records,
+                vision_override=args.vision_override,
+            )
+            print(json.dumps({
+                "ok": True,
+                "provider": resolved.name,
+                "base_url": resolved.base_url,
+                "default_model": resolved.model,
+                "models": models,
+                "capabilities": caps.to_dict(),
+            }, ensure_ascii=False, indent=2))
             return 0
         agent = LocalAgent(config)
-        if config.enable_mcp and agent.mcp_info and not agent.mcp_info.get("connected"):
+        if args.mcp == "on" and agent.mcp_info and not agent.mcp_info.get("connected"):
             sys.stderr.write(
                 f"[agent] 警告：{agent.mcp_info.get('warning') or 'MCP 未连接'}\n"
             )
@@ -1106,7 +1475,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return _print_tools(agent)
             finally:
                 agent.close()
-                if config.enable_mcp and agent.mcp_info:
+                if agent.mcp_info:
                     _permanently_silence_native_stdout()
     except Exception as exc:
         sys.stderr.write(f"[agent] 初始化失败：{exc}\n")
@@ -1130,8 +1499,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         # Interactive REPL
         if not args.json:
             sys.stderr.write(
-                f"pasAgent local agent {VERSION} | model={args.model or '(auto)'} | "
-                f"profile={args.profile} | workspace={agent.workspace}\n"
+                f"pasAgent local agent {VERSION} | provider={resolved.name} | "
+                f"model={resolved.model or '(auto)'} | profile={args.profile} | "
+                f"workspace={agent.workspace}\n"
                 f"输入 /help 查看命令；/quit 退出。\n"
             )
             sys.stderr.flush()
@@ -1149,8 +1519,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 break
             if text == "/help":
                 sys.stderr.write(
-                    "命令：/help /tools /clear /image <路径> /quit\n"
+                    "命令：/help /capabilities /tools /clear /image <路径> /quit\n"
                 )
+                continue
+            if text == "/capabilities":
+                sys.stderr.write(json.dumps(
+                    agent.capabilities.to_dict(),
+                    ensure_ascii=False,
+                    indent=2,
+                ) + "\n")
                 continue
             if text == "/tools":
                 for row in agent.tool_descriptions():
@@ -1182,7 +1559,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 sys.stderr.flush()
     finally:
         agent.close()
-        if config.enable_mcp and agent.mcp_info:
+        if agent.mcp_info:
             _permanently_silence_native_stdout()
     return 0
 
