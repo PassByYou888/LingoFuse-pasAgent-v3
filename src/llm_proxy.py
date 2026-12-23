@@ -52,7 +52,7 @@ DEFAULT_ENDPOINT = "ipc:llm_service"
 DEFAULT_APP_NAME = "LLM_Service"
 DEFAULT_NOTIFY_API = "llm_stream"
 
-DEFAULT_BACKEND_URL = "http://127.0.0.1:12345/v1"
+DEFAULT_BACKEND_URL = "http://127.0.0.1:1234/v1"
 DEFAULT_BACKEND_MODEL = ""
 DEFAULT_BACKEND_KEY = "lm-studio"
 DEFAULT_BACKEND_KEY_FILE = ""
@@ -1310,7 +1310,7 @@ def parse_args():
         default=os.environ.get("LLM_PROXY_BACKEND_URL", DEFAULT_BACKEND_URL),
         metavar="URL",
         help="Base URL of the OpenAI-compatible backend. "
-             "Default: http://127.0.0.1:12345/v1",
+             "Default: http://127.0.0.1:1234/v1",
     )
     parser.add_argument(
         "--backend-model",

@@ -129,6 +129,50 @@ def _build_launch_command(
 
 
 # ============================================================================
+# Helper: merge LingoFuse MCP server entry into LM Studio mcp.json
+# ============================================================================
+def _merge_lmstudio_mcp(
+    target_path: Path,
+    server_key: str,
+    entry: dict,
+) -> dict:
+    """
+    Merge one server entry into LM Studio's mcp.json without dropping other
+    MCP servers. Creates the file and parent directory when missing.
+    """
+    target_path = Path(target_path).expanduser()
+    data = {}
+    if target_path.exists():
+        raw = target_path.read_text(encoding="utf-8-sig")
+        if raw.strip():
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"Refusing to overwrite invalid JSON in {target_path}: {exc}"
+                ) from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"Refusing to overwrite {target_path}: root JSON value is not an object"
+            )
+    servers = data.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise RuntimeError(
+            f"Refusing to overwrite {target_path}: 'mcpServers' is not an object"
+        )
+    servers[server_key] = entry
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if target_path.exists():
+        backup_path = target_path.with_suffix(target_path.suffix + ".bak")
+        backup_path.write_bytes(target_path.read_bytes())
+    target_path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return data
+
+
+# ============================================================================
 # Main config generation
 # ============================================================================
 def generate_configs(
@@ -146,6 +190,8 @@ def generate_configs(
     python_exe: Optional[str] = None,
     is_exe: Optional[bool] = None,
     proxy_path: Optional[str] = None,
+    install_lmstudio: bool = False,
+    lmstudio_mcp_path: Optional[str] = None,
 ) -> None:
     """
     Generate MCP client configuration files and Markdown docs.
@@ -288,6 +334,7 @@ def generate_configs(
     sse_url  = f"http://{host}:{port}/sse"
 
     # ----- Loop over agents and write every file -----
+    lmstudio_stdio_config = None
     for agent_id, agent_name in agents_meta.items():
         # ---- 1. stdio (direct) ----
         stdio_config = {
@@ -300,6 +347,8 @@ def generate_configs(
             }
         }
         stdio_file = output_path / f"{agent_id}_stdio.json"
+        if agent_id == "lmstudio":
+            lmstudio_stdio_config = stdio_config
         with open(stdio_file, "w", encoding="utf-8") as f:
             # Application-level config file; not an LF DataHandle payload.
             json.dump(stdio_config, f, indent=2, ensure_ascii=False)
@@ -567,6 +616,18 @@ Server command: `{server_script_path if is_exe else python_exe + ' ' + server_sc
 """)
         print(f"[Generator] Wrote: {md_file}")
 
+    if install_lmstudio:
+        if lmstudio_stdio_config is None:
+            raise RuntimeError("LM Studio stdio configuration was not generated")
+        target_path = Path(
+            lmstudio_mcp_path
+            or os.path.join(os.path.expanduser("~"), ".lmstudio", "mcp.json")
+        ).expanduser()
+        entry = lmstudio_stdio_config["mcpServers"][server_key]
+        merged = _merge_lmstudio_mcp(target_path, server_key, entry)
+        print(f"[Generator] Installed LM Studio MCP entry '{server_key}' -> {target_path}")
+        print(f"[Generator] LM Studio mcp.json now has {len(merged.get('mcpServers', {}))} server(s).")
+
     print("\n[Generator] All configurations generated successfully.")
 
 
@@ -650,6 +711,18 @@ def main():
         help="Path to mcp_api_proxy script or executable "
              "(enables stdio proxy configs)"
     )
+    parser.add_argument(
+        "--install-lmstudio",
+        action="store_true",
+        help="Merge the generated LM Studio stdio entry into LM Studio mcp.json "
+             "(preserves other MCP servers; creates a .bak backup)"
+    )
+    parser.add_argument(
+        "--lmstudio-mcp-path",
+        default=None,
+        help="Override the LM Studio mcp.json path "
+             "(default: ~/.lmstudio/mcp.json)"
+    )
     args = parser.parse_args()
 
     generate_configs(
@@ -667,6 +740,8 @@ def main():
         python_exe=args.python_exe,
         is_exe=args.is_exe,
         proxy_path=args.proxy_path,
+        install_lmstudio=args.install_lmstudio,
+        lmstudio_mcp_path=args.lmstudio_mcp_path,
     )
 
 
