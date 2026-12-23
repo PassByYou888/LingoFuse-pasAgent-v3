@@ -11,7 +11,7 @@
 - HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
 - LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
 
-当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计；第三阶段补齐安全与可靠执行；第四阶段补齐任务编排、子智能体、工作流与触发器；第五阶段补齐 TUI、Web 控制台、HTTP API 服务、令牌角色与租户隔离；第六阶段补齐结构化追踪、轨迹回放、真实任务基准、成功率与成本报表、连接器兼容矩阵和回归门禁；第七阶段补齐向外部智能体暴露中枢工具的 MCP 服务端，包括 stdio 与 HTTP `/mcp` 两种传输；第八阶段补齐持久化多轮会话、会话 CRUD API 与 Web 控制台会话管理）：
+当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计；第三阶段补齐安全与可靠执行；第四阶段补齐任务编排、子智能体、工作流与触发器；第五阶段补齐 TUI、Web 控制台、HTTP API 服务、令牌角色与租户隔离；第六阶段补齐结构化追踪、轨迹回放、真实任务基准、成功率与成本报表、连接器兼容矩阵和回归门禁；第七阶段补齐向外部智能体暴露中枢工具的 MCP 服务端，包括 stdio 与 HTTP `/mcp` 两种传输；第八阶段补齐持久化多轮会话、会话 CRUD API 与 Web 控制台会话管理；第九阶段补齐任务事件总线、SSE 实时流式输出与 MCP resources/prompts 能力）：
 
 
 - 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
@@ -71,26 +71,29 @@
 
 第八阶段，持久化多轮会话，已完成。已交付：`src/hub_sessions.py` 的 `ChatSessionManager` 把每个会话保存为工作区 `.pasagent/sessions/<session_id>.json`，包含 `id`、`title`、`agent`、`created_at`、`updated_at`、`turn_count`、`model`、`profile`、`metadata` 与 OpenAI 风格 `messages`；支持创建、列表、读取、重命名、清空与删除，按会话加锁串行执行，成功轮次才提交历史，图片内容落盘前自动剥离。`Orchestrator.submit_chat` 把每轮消息纳入任务记录、审计与评测链路，支持后台执行、取消以及失败/取消任务恢复；`HubRuntime.build_child_agent(..., session=...)` 允许会话注入历史而不影响普通子智能体的隔离。`hub_server.py` 新增 `/api/sessions`、`/api/sessions/<id>`、`/api/sessions/<id>/clear` 与 `/api/sessions/<id>/messages`，`/api/chat` 兼容 `session_id`；Web 控制台对话页增加会话选择、新建、清空、删除与历史加载。能力清单升到 `0.10.0`，新增 `chat_sessions` 摘要段；新增 6 项测试，全量 102 项通过。
 
-## 五、第一至第八阶段已落地模块
+第九阶段，实时流式与 MCP 资源/提示能力，已完成。已交付：新增 `src/hub_events.py` 的 `TaskEventBus`，为每个任务维护有界有序事件缓冲（默认每任务 2000 条、最多 128 个任务），支持 `publish`、`snapshot(after=...)`、阻塞 `wait` 与 `close/reopen`；`Orchestrator` 在 chat 与 agent 任务执行期间将 `task_started`、`stage`、`content`、`reasoning`、`tool_call`、`tool_result`、`agent_error`、`turn_end`、`task_finished` 发布到事件总线，保留原有 JSONL 审计与任务记录不变；`hub_server.py` 新增 `GET /api/tasks/<id>/events` SSE 端点，支持 `after=<seq>` 断点重放、15 秒心跳、结束后发送 `stream_end` 并关闭连接，沿用 Bearer 鉴权（`viewer` 可订阅）与租户隔离；Web 控制台对话页改用 fetch + `ReadableStream` 读取 SSE，实时拼接回答文本并显示工具调用进度；`hub_mcp_server.py` 新增 `resources/list`、`resources/templates/list`、`resources/read`、`prompts/list` 与 `prompts/get`，资源覆盖 `hub://manifest`、`health`、`tools`、`workflows`、`subagents`、`sessions`、`tasks` 以及参数化 `sessions/{id}`、`tasks/{id}`、`tasks/{id}/events`、`traces/{id}`，提示模板覆盖 `hub_subagent_task`、`hub_workflow_run` 与 `hub_tool_use`；能力清单升到 `0.11.0`，新增 `sse-events` 接口和 `chat_sessions.streaming`、`chat_sessions.events_path`、`mcp_server.resources`、`mcp_server.resource_templates`、`mcp_server.prompts` 声明；新增 6 项测试，全量 108 项通过。
 
-- `src/hub_contracts.py`：连接器描述与能力清单契约，版本 `0.10.0`，能力清单含 `orchestration`、`chat_sessions`、`deployment`、`evaluation` 与 `mcp_server` 摘要段，`interfaces` 声明 `cli`、`http-relay`、`openai-compatible`、`mcp-server`、`http-api` 与 `tui`。
+## 五、第一至第九阶段已落地模块
+
+- `src/hub_contracts.py`：连接器描述与能力清单契约，版本 `0.11.0`，能力清单含 `orchestration`、`chat_sessions`、`deployment`、`evaluation` 与 `mcp_server` 摘要段，`interfaces` 声明 `cli`、`http-relay`、`openai-compatible`、`mcp-server`、`http-api`、`sse-events` 与 `tui`。
 - `src/hub_auth.py`：部署令牌鉴权 `HubAuthManager`、主体 `AuthPrincipal`、`viewer < operator < admin` 角色层级与 401/403 状态提示；令牌通过 `SecretResolver` 支持 `env:`/`file:` 引用。
-- `src/hub_server.py`：仅用标准库的 `HubServerApp`、多线程 HTTP 服务器与 JSON API；提供 `/api/whoami`、`/api/health`、`/api/manifest`、`/api/tools`、`/api/workflows`、`/api/subagents`、`/api/metrics`、`/api/compat-matrix`、`/api/tasks/<id>/replay`、`/api/traces/<id>`、`/api/tasks`（列表、详情、创建、取消、恢复）、`/api/chat`、工作流运行、触发器与事件、检查点查询与回滚、配置热重载；第七阶段新增 `POST /mcp` 作为 MCP 服务端 HTTP 传输；第八阶段新增 `/api/sessions` 与会话消息、重命名、清空、删除接口，并在 `/api/chat` 中支持 `session_id`；均沿用 Bearer 鉴权、角色与租户隔离；另提供公开 `/healthz` 与静态控制台资源。`--no-auth` 仅允许绑定回环地址；非回环部署必须启用鉴权。
+- `src/hub_server.py`：仅用标准库的 `HubServerApp`、多线程 HTTP 服务器与 JSON API；提供 `/api/whoami`、`/api/health`、`/api/manifest`、`/api/tools`、`/api/workflows`、`/api/subagents`、`/api/metrics`、`/api/compat-matrix`、`/api/tasks/<id>/replay`、`/api/traces/<id>`、`/api/tasks`（列表、详情、创建、取消、恢复）、`/api/chat`、工作流运行、触发器与事件、检查点查询与回滚、配置热重载；第七阶段新增 `POST /mcp` 作为 MCP 服务端 HTTP 传输；第八阶段新增 `/api/sessions` 与会话消息、重命名、清空、删除接口，并在 `/api/chat` 中支持 `session_id`；第九阶段新增 `GET /api/tasks/<id>/events` SSE 流式事件接口；均沿用 Bearer 鉴权、角色与租户隔离；另提供公开 `/healthz` 与静态控制台资源。`--no-auth` 仅允许绑定回环地址；非回环部署必须启用鉴权。
 - `src/hub_eval.py`：结构化追踪读取、任务轨迹回放与一致性校验（`replay_task`）、基准套件加载与执行（`run_benchmark`，支持 `status`、`contains`、`not_contains`、`equals`、`regex`、`max_duration_ms`、`max_steps`、`tool_calls_contains`、`error_contains` 断言）、回归门禁（`evaluate_gate` 与 `compare_baseline`）、运营指标聚合（`build_metrics`）与连接器兼容矩阵（`build_compat_matrix`）。
 - `benchmarks/hub_smoke.json`：离线可运行的内置工具基准套件，默认配置可直接执行并通过零成本门禁；接入真实模型后可追加 agent/workflow 用例。
-- `src/console_assets/`：`index.html`、`styles.css`、`app.js`、`favicon.svg`，实现登录、总览、对话、任务列表与详情、工作流运行、触发器事件、系统信息、检查点回滚和配置重载；对话页支持多会话选择、新建、清空、删除与历史加载；脚本与样式外链，满足服务端下发的 CSP（禁止内联脚本和样式）。
+- `src/console_assets/`：`index.html`、`styles.css`、`app.js`、`favicon.svg`，实现登录、总览、对话、任务列表与详情、工作流运行、触发器事件、系统信息、检查点回滚和配置重载；对话页支持多会话选择、新建、清空、删除、历史加载与基于 fetch 的 SSE 实时回答渲染；脚本与样式外链，满足服务端下发的 CSP（禁止内联脚本和样式）。
 - `src/hub_tui.py`：进程内终端控制台，支持总览、`chat`、`submit`、`tasks`、`task`、`cancel`、`resume`、`workflows`、`workflow`、`triggers`、`run-due`、`event`、`checkpoints`、`rollback`、`metrics`、`compat`、`trace`、`replay`、`reload`，并提供 `--once`、`--command`、`--no-color` 自动化入口。
-- `src/hub_orchestrator.py`：任务持久化与审计 `TaskStore`（可选镜像结构化追踪 JSONL）、任务并发与取消恢复 `Orchestrator`、子智能体调度、工作流 DAG 校验与执行、模板渲染；第八阶段新增 `submit_chat` 与 `chat` 类型任务，把多轮会话消息纳入任务审计并支持失败恢复；智能体与工作流结果保留 `model`、`provider`、`usage`，工作流额外汇总 `model_breakdown` 以支持按模型核算成本；以及 `spawn_subagent`、`run_workflow`、`list_orchestration_tasks`、`get_orchestration_task`、`cancel_orchestration_task`、`resume_orchestration_task`、`list_subagents`、`list_workflows` 工具。
+- `src/hub_orchestrator.py`：任务持久化与审计 `TaskStore`（可选镜像结构化追踪 JSONL）、任务并发与取消恢复 `Orchestrator`、子智能体调度、工作流 DAG 校验与执行、模板渲染；第八阶段新增 `submit_chat` 与 `chat` 类型任务，把多轮会话消息纳入任务审计并支持失败恢复；第九阶段新增内置 `TaskEventBus`（`self.events`）与 `_agent_event_sink`，把 chat/agent 执行进度发布给 SSE 订阅者；智能体与工作流结果保留 `model`、`provider`、`usage`，工作流额外汇总 `model_breakdown` 以支持按模型核算成本；以及 `spawn_subagent`、`run_workflow`、`list_orchestration_tasks`、`get_orchestration_task`、`cancel_orchestration_task`、`resume_orchestration_task`、`list_subagents`、`list_workflows` 工具。
 - `src/hub_triggers.py`：interval / once / event 触发器校验、持久化状态、`run_due`、`emit_event`、后台调度器与 `list_hub_triggers`、`emit_hub_event`、`run_due_triggers` 工具。
-- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略、密钥引用声明、第四阶段 `orchestration` 段、第五阶段 `deployment` 段（`host`、`port`、`auth`、`tokens`、`tenants`）与第六阶段 `evaluation` 段（`enabled`、`trace_file`、`report_dir`、`benchmark_file`、`pricing`、`gate`）；第七阶段能力清单新增 `mcp_server` 摘要段并声明 `mcp-server` 接口；第八阶段支持 `orchestration.sessions_dir`（默认 `.pasagent/sessions`），能力清单新增 `chat_sessions` 摘要段；启用鉴权但无启用令牌、非回环未启用鉴权与回环外网络暴露会在 `check()` 中给出 warning 或 issue。
+- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略、密钥引用声明、第四阶段 `orchestration` 段、第五阶段 `deployment` 段（`host`、`port`、`auth`、`tokens`、`tenants`）与第六阶段 `evaluation` 段（`enabled`、`trace_file`、`report_dir`、`benchmark_file`、`pricing`、`gate`）；第七阶段能力清单新增 `mcp_server` 摘要段并声明 `mcp-server` 接口；第八阶段支持 `orchestration.sessions_dir`（默认 `.pasagent/sessions`），能力清单新增 `chat_sessions` 摘要段；第九阶段能力清单新增 `sse-events` 接口、`chat_sessions.streaming`/`events_path` 与 `mcp_server.resources`/`resource_templates`/`prompts` 声明；启用鉴权但无启用令牌、非回环未启用鉴权与回环外网络暴露会在 `check()` 中给出 warning 或 issue。
 - `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截、命令白名单、工作区外写入二次确认、细粒度审批规则和 JSONL 审计。
 - `src/hub_secrets.py`：`env:NAME` 与 `file:path` 密钥引用解析，清单只输出引用标签不输出明文。
 - `src/hub_checkpoint.py`：工具写入前的文件检查点、失败自动恢复、显式回滚与历史清理。
 - `src/hub_execution.py`：进程级隔离执行，净化子进程环境、拒绝 Shell 元字符、显式 argv 启动与超时。
 - `src/hub_context.py`：项目规则加载、长期记忆读写与检索、计划清单工具、历史压缩。
 - `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册，HTTP headers 与 stdio env 支持密钥引用。
-- `src/hub_mcp_server.py`：MCP 服务端 `HubMCPHandler` 与 stdio 服务循环 `serve_stdio`；按行 JSON-RPC 2.0 协议实现初始化、工具枚举与调用、协议版本协商、空资源/提示列表和标准错误帧，严格保持 stdout 只输出 JSON-RPC、诊断写入 stderr；HTTP 传输由 `hub_server.py` 的 `HubServerApp.dispatch_mcp` 复用同一 handler。
-- `src/hub_sessions.py`：持久化多轮会话管理器 `ChatSessionManager`，按会话加锁、原子写入 JSON 会话文件、图片落盘剥离，提供 `create`、`list`、`get`、`rename`、`clear`、`delete` 与 `run_turn`；`run_turn` 通过 `agent_factory(agent_name, session=...)` 把历史交给 `LocalAgent`，仅在成功时提交消息。
+- `src/hub_mcp_server.py`：MCP 服务端 `HubMCPHandler` 与 stdio 服务循环 `serve_stdio`；按行 JSON-RPC 2.0 协议实现初始化、工具枚举与调用、资源枚举/模板/读取、提示枚举/读取、协议版本协商和标准错误帧，严格保持 stdout 只输出 JSON-RPC、诊断写入 stderr；HTTP 传输由 `hub_server.py` 的 `HubServerApp.dispatch_mcp` 复用同一 handler。
+- `src/hub_events.py`：任务事件总线 `TaskEventBus`，提供有界任务事件缓冲、`publish`、`snapshot(after=...)`、`wait`、`close`、`clear` 与统计；用于 SSE 断点重放和实时订阅。
+- `src/hub_sessions.py`：持久化多轮会话管理器 `ChatSessionManager`，按会话加锁、原子写入 JSON 会话文件、图片落盘剥离，提供 `create`、`list`、`get`、`rename`、`clear`、`delete` 与 `run_turn`；`run_turn` 通过 `agent_factory(agent_name, session=...)` 把历史交给 `LocalAgent`，仅在成功时提交消息，并透传 `on_event` 供任务事件流使用。
 - `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载；第四阶段新增 `build_child_agent()` 隔离任务会话并按子智能体配置裁剪模型参数与工具子集，组装 `Orchestrator` 与 `TriggerManager`，健康检查和诊断输出任务、工作流、子智能体与触发状态；第八阶段创建 `ChatSessionManager`、允许 `build_child_agent(..., session=...)` 注入会话历史，并在健康信息中报告会话数量与目录。
 - `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--checkpoints`、`--rollback`、`--prompt`、`--interactive` 与第七阶段 `--mcp-server` 入口；第四阶段新增 `--workflows`、`--list-tasks`、`--task`、`--cancel-task`、`--resume-task`、`--run-workflow`、`--spawn-agent`、`--agent`、`--workflow-input`、`--background`、`--triggers`、`--run-due`、`--emit-event`、`--event-payload`、`--watch-triggers`；第六阶段新增 `--metrics`、`--trace-task`、`--replay-task`、`--compat-matrix`、`--benchmark [SUITE_JSON]`、`--benchmark-output`、`--benchmark-baseline` 与 `--no-gate`；交互模式支持 `/tasks`、`/task`、`/cancel`、`/resume`、`/workflows`、`/workflow`、`/triggers` 与 `/run-due`。
 - `src/local_agent.py`：第四阶段新增 `AgentConfig.parallel_tool_calls` 与 `max_parallel_tool_calls`，对同一波多个只读工具并行执行，并支持 `run_turn(..., cancel_event=...)` 协作式取消（步骤间与工具执行前检查）；第六阶段在 `AgentResult` 中累计模型 `usage`（prompt/completion/total tokens）。
@@ -104,8 +107,9 @@
 - `tests/test_local_agent.py`：新增并行只读工具调用与取消事件测试。
 - `tests/test_hub_ui_deploy.py`：令牌解析与角色鉴权、`deployment` 配置校验、HTTP API 读写路径与角色边界、静态控制台资源与安全响应头、`--no-auth` 回环限制与非回环启动保护、多租户运行时与任务存储隔离、TUI 命令与 CLI 入口测试。
 - `tests/test_hub_eval.py`：`evaluation` 配置校验与能力清单、令牌用量累计、任务与工作流结构化追踪、轨迹回放与状态不一致检测、成功率/耗时/令牌/成本报表、基准断言与失败用例、基线回归对比与门禁退出码、CLI 评测入口、连接器兼容矩阵降级检测，以及 HTTP API 与 TUI 评测入口测试。
-- `tests/test_hub_mcp_server.py`：MCP 服务端协议协商、通知无响应、工具枚举与调用、参数与解析错误帧、stdio 多消息循环、`pasagent_hub.py --mcp-server` 子进程端到端、HTTP `/mcp` 的 Bearer 鉴权与角色边界、通告 202 空响应、GET 405 拒绝，以及用 `HttpMCPClient` 真实往返调用中枢工具。
+- `tests/test_hub_mcp_server.py`：MCP 服务端协议协商、通知无响应、工具枚举与调用、资源/资源模板/提示枚举与读取、参数与解析错误帧、stdio 多消息循环、`pasagent_hub.py --mcp-server` 子进程端到端、HTTP `/mcp` 的 Bearer 鉴权与角色边界、通告 202 空响应、GET 405 拒绝，以及用 `HttpMCPClient` 真实往返调用中枢工具。
 - `tests/test_hub_sessions.py`：会话 CRUD 与持久化、多轮上下文跨轮与跨运行时延续、失败轮次不污染历史并支持任务恢复、未知智能体/会话错误、HTTP 会话接口的角色边界、`/api/chat` 的 `session_id` 兼容与 Web 控制台会话控件。
+- `tests/test_hub_streaming.py`：任务事件总线裁剪/关闭/重开、chat 任务事件序列与内容拼接、`GET /api/tasks/<id>/events` 的 SSE 输出/鉴权/断点重放/缺失任务边界、能力清单流式声明与 Web 控制台流式客户端资源检查。
 - `tests/test_relay_gateway.py`：重试、fallback、限流、流式首包前容错、工具副作用保护、令牌统计与 CLI 配置测试。
 
 ## 六、配置与使用示例
@@ -296,15 +300,24 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 ```
 
 - HTTP 传输：先启动 `python -X utf8 src\hub_server.py --config pasagent.hub.json --host 127.0.0.1 --port 19200`，MCP 客户端把 Streamable HTTP 端点设为 `http://127.0.0.1:19200/mcp` 并在请求头带 `Authorization: Bearer <token>`（或 `X-Hub-Token`）。启用鉴权时 `initialize`、`tools/list` 等只读请求允许 `viewer`，`tools/call` 需要 `operator` 及以上；`notifications/*` 返回 HTTP 202 空体，非 POST 返回 405；`--no-auth` 仅可用于回环地址本机调试。HTTP 与 stdio 共用 `HubMCPHandler`。
-- 协议版本：客户端传入 `2025-06-18`、`2025-03-26` 或 `2024-11-05` 时原样协商，传入未知版本时回落到 `2025-06-18`。`resources/list` 与 `prompts/list` 当前返回空列表，中枢工具以 tools 形式暴露。当前为无状态实现，不签发 `Mcp-Session-Id`，也不需要粘性会话。
-- 能力清单的 `mcp_server` 段声明 `enabled`、`transports`（`stdio`、`http`）、`http_path`（`/mcp`）、`protocol_version`、`supported_protocol_versions`、`http_auth_enabled`、`policy_enforced` 与 `tool_source`；`interfaces` 包含 `mcp-server`。
+- 协议版本：客户端传入 `2025-06-18`、`2025-03-26` 或 `2024-11-05` 时原样协商，传入未知版本时回落到 `2025-06-18`。第九阶段起 `resources/list` 与 `prompts/list` 返回中枢资源与内置提示模板；`initialize` 的 `capabilities` 声明 `tools`、`resources` 与 `prompts`。HTTP 模式仍为无状态单请求处理，不签发 `Mcp-Session-Id`，也不需要粘性会话。
+- 能力清单的 `mcp_server` 段声明 `enabled`、`transports`（`stdio`、`http`）、`http_path`（`/mcp`）、`protocol_version`、`supported_protocol_versions`、`http_auth_enabled`、`policy_enforced`、`tool_source`、`resources`、`resource_templates` 与 `prompts`；`interfaces` 包含 `mcp-server` 与 `sse-events`。
+- 第九阶段资源：`hub://manifest`、`hub://health`、`hub://tools`、`hub://workflows`、`hub://subagents`、`hub://sessions`、`hub://tasks`；参数化模板 `hub://sessions/{session_id}`、`hub://tasks/{task_id}`、`hub://tasks/{task_id}/events`、`hub://traces/{task_id}`。`resources/read` 返回 `application/json` 文本内容，未知资源返回 JSON-RPC `-32002`。
+- 第九阶段提示模板：`hub_subagent_task`（`prompt` 必填，`agent` 可选）、`hub_workflow_run`（`workflow` 必填，`input` 可选）、`hub_tool_use`（`tool` 必填，`arguments_json` 可选）；`prompts/get` 校验参数与目标智能体/工作流/工具是否存在，错误返回 `-32602`。
 
 第八阶段多轮会话配置与接口说明：
 
 - 会话文件默认落在 `.pasagent/sessions/<session_id>.json`，可通过 `orchestration.sessions_dir` 覆盖；每个会话保存标题、智能体、轮次、模型、配置档案、元数据与消息历史，图片在落盘时替换为占位文本。
 - 会话任务通过 `Orchestrator.submit_chat(session_id, message, agent=..., wait=...)` 执行，任务类型为 `chat`，沿用任务存储、审计、评测追踪与 `--resume-task` 恢复能力；同一会话并发请求按会话锁串行，失败轮次不写入历史。
 - HTTP 接口：`GET /api/sessions` 列出会话摘要；`POST /api/sessions` 创建会话（需要 `operator`）；`GET /api/sessions/<id>` 读取详情；`PATCH /api/sessions/<id>` 重命名；`DELETE /api/sessions/<id>` 删除；`POST /api/sessions/<id>/clear` 清空历史；`POST /api/sessions/<id>/messages` 发送消息；`POST /api/chat` 可携带 `session_id` 复用会话。读取接口允许 `viewer`，创建、发送与修改需要 `operator`。
-- 能力清单的 `chat_sessions` 段声明 `enabled`、`persistent`、`api_prefix`（`/api/sessions`）与 `storage`（`json`）；`health` 输出当前会话数量与目录。
+- 能力清单的 `chat_sessions` 段声明 `enabled`、`persistent`、`api_prefix`（`/api/sessions`）、`storage`（`json`）、`streaming`（`sse`）与 `events_path`（`/api/tasks/{task_id}/events`）；`health` 输出当前会话数量与目录。
+
+第九阶段实时流式配置与接口说明：
+
+- `TaskEventBus` 位于 `Orchestrator.events`，每个任务最多保留 2000 条事件、最多缓存 128 个任务；事件序号 `seq` 从 1 递增，旧事件超出上限时自动裁剪，任务结束后标记为关闭；任务恢复时新事件会重新打开该任务的流。
+- `GET /api/tasks/<task_id>/events` 返回 `text/event-stream`，需要 `viewer` 及以上角色；查询参数 `after=<seq>` 可跳过已见事件做断点重放。事件序列通常为 `open`、`task_started`、`stage`、`content`（可多次）、`tool_call`/`tool_result`、`turn_end`、`task_finished`、`stream_end`；15 秒无新事件时发送 `: keep-alive` 注释行。
+- 事件字段：`content` 带 `text`，`stage` 带 `step`/`max_steps`/`provider`/`model`，`tool_call` 带 `name`/`arguments`，`tool_result` 带 `name`/`ok`/`preview`，`task_finished` 带 `status`/`steps`/`error`/`answer`，聊天事件另带 `session_id`。事件仅用于实时展示，权威状态仍以任务记录与会话文件为准。
+- Web 控制台对话页在勾选“实时等待回答”时以 `wait: false` 提交会话消息，再通过 fetch 携带 Bearer 令牌读取 SSE；增量拼接 `content` 文本并显示阶段与工具进度，完成后刷新会话历史；取消勾选则只提交后台任务并提示任务 ID。
 
 权限模式说明：
 
@@ -347,6 +360,6 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 
 ## 八、当前边界与下一步
 
-当前不包含跨机分布式任务队列、容器级沙箱、自动摘要模型和桌面外壳；隔离执行目前是进程级净化与无 Shell 启动。编排任务、工作流和触发器状态均为本地文件存储，后台任务运行在当前 Python 进程的守护线程中，进程退出后运行中的任务不会自动续跑，需要恢复时可在新进程用 `--resume-task` 恢复失败或取消记录。子智能体共享 Hub 的模型网关端点与凭据，只能覆盖模型名与参数，不能为单个子智能体切换不同 provider 凭据。触发器调度器需通过 `--watch-triggers` 或 `auto_start_triggers` 显式启动，事件触发通过 `--emit-event` 或智能体工具 `emit_hub_event` 投递；MCP、LingoFuse 与 Shell/Python 的任意文件副作用不在检查点覆盖范围内。多租户通过独立配置文件和独立运行时目录隔离，不是数据库级行列权限系统；Web 控制台与 HTTP API 面向本机或受控内网，直接暴露公网时应在前方放置 TLS 反向代理。评测基准、成本与门禁为本地 JSON 报告与文件存储，不内置外部时序数据库或计费对账系统；结构化追踪采用可导出的 JSONL span 语义，后续可在不改任务存储契约的前提下增加外部观测导出。MCP 服务端当前覆盖 tools 能力与 stdio/HTTP 两种传输，`resources/list` 与 `prompts/list` 返回空列表，暂不提供 MCP resources、prompts、sampling、elicitation 或 WebSocket 传输；HTTP 模式为无状态单请求处理，不签发会话 ID。多轮会话目前是单机 JSON 文件存储与任务轮询交互，未提供会话级 SSE 流式输出、跨进程写锁或数据库会话索引。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+当前不包含跨机分布式任务队列、容器级沙箱、自动摘要模型和桌面外壳；隔离执行目前是进程级净化与无 Shell 启动。编排任务、工作流和触发器状态均为本地文件存储，后台任务运行在当前 Python 进程的守护线程中，进程退出后运行中的任务不会自动续跑，需要恢复时可在新进程用 `--resume-task` 恢复失败或取消记录。子智能体共享 Hub 的模型网关端点与凭据，只能覆盖模型名与参数，不能为单个子智能体切换不同 provider 凭据。触发器调度器需通过 `--watch-triggers` 或 `auto_start_triggers` 显式启动，事件触发通过 `--emit-event` 或智能体工具 `emit_hub_event` 投递；MCP、LingoFuse 与 Shell/Python 的任意文件副作用不在检查点覆盖范围内。多租户通过独立配置文件和独立运行时目录隔离，不是数据库级行列权限系统；Web 控制台与 HTTP API 面向本机或受控内网，直接暴露公网时应在前方放置 TLS 反向代理。评测基准、成本与门禁为本地 JSON 报告与文件存储，不内置外部时序数据库或计费对账系统；结构化追踪采用可导出的 JSONL span 语义，后续可在不改任务存储契约的前提下增加外部观测导出。MCP 服务端当前覆盖 tools、resources（含资源模板）与 prompts 能力及 stdio/HTTP 两种传输，暂不提供 sampling、elicitation、资源订阅推送或 WebSocket 传输；HTTP 模式为无状态单请求处理，不签发会话 ID。SSE 事件总线为进程内内存缓冲，不跨进程共享，服务重启后无法重放历史流；多轮会话仍为单机 JSON 文件存储，未提供跨进程写锁或数据库会话索引。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-第八阶段已完成持久化多轮会话：pasAgent 中枢的 Web 对话与 HTTP API 不再是一问一答的孤立任务，而是按 `session_id` 持久保存上下文、纳入任务审计并支持任务恢复，Web 控制台可直接管理会话；stdio/HTTP MCP 服务端与八阶段应用中枢路线图一并保留。后续扩展仍遵守 `ConnectorDescriptor`、`CapabilityManifest`、`ToolSpec` 与 `HubConfig` 契约：新增语言连接器、模型提供商或界面（包括未来按“官方 UI 设计器 + 成对设计文件与源码”红线单独交付的 Delphi/Lazarus 桌面外壳）都不应修改智能体主循环。
+第九阶段已完成实时流式与 MCP 资源/提示能力：chat/agent 任务执行时通过 `TaskEventBus` 发布增量内容、阶段与工具事件，`GET /api/tasks/<id>/events` 以 SSE 提供实时订阅与 `after=<seq>` 重放，Web 控制台可边生成边展示；MCP 服务端补齐 resources、resources/templates 与 prompts，外部智能体可以直接读取中枢状态并获取任务/工作流/工具提示模板。后续扩展仍遵守 `ConnectorDescriptor`、`CapabilityManifest`、`ToolSpec` 与 `HubConfig` 契约：新增语言连接器、模型提供商或界面（包括未来按“官方 UI 设计器 + 成对设计文件与源码”红线单独交付的 Delphi/Lazarus 桌面外壳）都不应修改智能体主循环。

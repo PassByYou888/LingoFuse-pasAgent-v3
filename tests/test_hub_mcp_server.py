@@ -125,7 +125,7 @@ class HubMCPServerTests(unittest.TestCase):
     # ------------------------------------------------------------- manifest
     def test_manifest_declares_mcp_server_capability(self):
         manifest = self.config.manifest()
-        self.assertEqual(manifest["hub_version"], "0.10.0")
+        self.assertEqual(manifest["hub_version"], "0.11.0")
         self.assertIn("mcp-server", manifest["interfaces"])
         self.assertIn("http-api", manifest["interfaces"])
         mcp_server = manifest["mcp_server"]
@@ -156,9 +156,11 @@ class HubMCPServerTests(unittest.TestCase):
         self.assertEqual(init["id"], 1)
         result = init["result"]
         self.assertEqual(result["protocolVersion"], "2024-11-05")
-        self.assertEqual(result["serverInfo"], {"name": "pasagent-hub", "version": "0.10.0"})
+        self.assertEqual(result["serverInfo"], {"name": "pasagent-hub", "version": "0.11.0"})
         self.assertFalse(result["capabilities"]["tools"]["listChanged"])
-        self.assertIn("tools/list", result["instructions"])
+        self.assertFalse(result["capabilities"]["resources"]["listChanged"])
+        self.assertFalse(result["capabilities"]["prompts"]["listChanged"])
+        self.assertIn("resources/list", result["instructions"])
 
         unknown = _exchange(
             handler,
@@ -257,12 +259,242 @@ class HubMCPServerTests(unittest.TestCase):
             handler,
             {"jsonrpc": "2.0", "id": 9, "method": "resources/list"},
         )
-        self.assertEqual(resources["result"], {"resources": []})
+        resource_uris = {item["uri"] for item in resources["result"]["resources"]}
+        self.assertIn("hub://manifest", resource_uris)
+        self.assertIn("hub://health", resource_uris)
+        self.assertIn("hub://tools", resource_uris)
+
         prompts = _exchange(
             handler,
             {"jsonrpc": "2.0", "id": 10, "method": "prompts/list"},
         )
-        self.assertEqual(prompts["result"], {"prompts": []})
+        prompt_names = {item["name"] for item in prompts["result"]["prompts"]}
+        self.assertIn("hub_tool_use", prompt_names)
+        self.assertIn("hub_subagent_task", prompt_names)
+
+    def test_handler_resources_prompts_and_errors(self):
+        handler = HubMCPHandler(self.runtime)
+        templates = _exchange(
+            handler,
+            {"jsonrpc": "2.0", "id": 20, "method": "resources/templates/list"},
+        )
+        template_uris = {
+            item["uriTemplate"]
+            for item in templates["result"]["resourceTemplates"]
+        }
+        self.assertIn("hub://sessions/{session_id}", template_uris)
+        self.assertIn("hub://tasks/{task_id}/events", template_uris)
+
+        manifest_read = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "resources/read",
+                "params": {"uri": "hub://manifest"},
+            },
+        )
+        content = manifest_read["result"]["contents"][0]
+        self.assertEqual(content["mimeType"], "application/json")
+        manifest_data = json.loads(content["text"])
+        self.assertEqual(manifest_data["hub_version"], "0.11.0")
+        self.assertTrue(manifest_data["mcp_server"]["resources"])
+
+        tools_read = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "resources/read",
+                "params": {"uri": "hub://tools"},
+            },
+        )
+        tool_names = {
+            item["name"]
+            for item in json.loads(tools_read["result"]["contents"][0]["text"])["tools"]
+        }
+        self.assertIn("calculate", tool_names)
+
+        missing = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 23,
+                "method": "resources/read",
+                "params": {"uri": "hub://no-such-resource"},
+            },
+        )
+        self.assertEqual(missing["error"]["code"], -32002)
+
+        invalid = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 24,
+                "method": "resources/read",
+                "params": {"uri": "http://example.com"},
+            },
+        )
+        self.assertEqual(invalid["error"]["code"], -32602)
+
+        prompt = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 25,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_tool_use",
+                    "arguments": {
+                        "tool": "calculate",
+                        "arguments_json": '{"expression":"1+1"}',
+                    },
+                },
+            },
+        )
+        message = prompt["result"]["messages"][0]
+        self.assertEqual(message["role"], "user")
+        self.assertIn("calculate", message["content"]["text"])
+        self.assertIn("1+1", message["content"]["text"])
+
+        missing_arg = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 26,
+                "method": "prompts/get",
+                "params": {"name": "hub_tool_use", "arguments": {}},
+            },
+        )
+        self.assertEqual(missing_arg["error"]["code"], -32602)
+
+        unknown_prompt = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 27,
+                "method": "prompts/get",
+                "params": {"name": "no_such_prompt", "arguments": {}},
+            },
+        )
+        self.assertEqual(unknown_prompt["error"]["code"], -32602)
+
+        workflow_disabled = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 28,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_workflow_run",
+                    "arguments": {"workflow": "brief"},
+                },
+            },
+        )
+        self.assertEqual(workflow_disabled["error"]["code"], -32602)
+
+    def test_orchestration_resources_and_prompt_validation(self):
+        workspace2 = self.root / "workspace_orch"
+        workspace2.mkdir(parents=True, exist_ok=True)
+        raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        raw["workspace"] = str(workspace2)
+        raw["orchestration"] = {
+            "enabled": True,
+            "tasks_dir": ".pasagent/tasks",
+            "audit_file": ".pasagent/orchestration.jsonl",
+            "trigger_state_file": ".pasagent/triggers.json",
+            "sessions_dir": ".pasagent/sessions",
+            "subagents": {
+                "researcher": {"description": "研究子智能体", "max_steps": 3},
+            },
+            "workflows": {
+                "brief": {
+                    "description": "简短工作流",
+                    "nodes": [
+                        {"id": "step1", "type": "agent", "prompt": "总结：{{input}}"}
+                    ],
+                    "output": "{{nodes.step1.answer}}",
+                }
+            },
+            "triggers": [],
+        }
+        config_path = self.root / "hub_orch.json"
+        config_path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+        runtime2 = HubRuntime(HubConfig.load(config_path))
+        self.addCleanup(runtime2.close)
+        handler = HubMCPHandler(runtime2)
+        session = runtime2.chat_sessions.create(title="MCP 会话")
+        session_read = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "resources/read",
+                "params": {"uri": f"hub://sessions/{session['id']}"},
+            },
+        )
+        session_data = json.loads(session_read["result"]["contents"][0]["text"])
+        self.assertEqual(session_data["title"], "MCP 会话")
+
+        workflow_prompt = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_workflow_run",
+                    "arguments": {"workflow": "brief", "input": "今天进展"},
+                },
+            },
+        )
+        workflow_text = workflow_prompt["result"]["messages"][0]["content"]["text"]
+        self.assertIn("brief", workflow_text)
+        self.assertIn("今天进展", workflow_text)
+
+        subagent_prompt = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 32,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_subagent_task",
+                    "arguments": {"prompt": "整理资料", "agent": "researcher"},
+                },
+            },
+        )
+        subagent_text = subagent_prompt["result"]["messages"][0]["content"]["text"]
+        self.assertIn("researcher", subagent_text)
+        self.assertIn("整理资料", subagent_text)
+
+        bad_agent = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 33,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_subagent_task",
+                    "arguments": {"prompt": "x", "agent": "missing"},
+                },
+            },
+        )
+        self.assertEqual(bad_agent["error"]["code"], -32602)
+
+        bad_workflow = _exchange(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": 34,
+                "method": "prompts/get",
+                "params": {
+                    "name": "hub_workflow_run",
+                    "arguments": {"workflow": "missing"},
+                },
+            },
+        )
+        self.assertEqual(bad_workflow["error"]["code"], -32602)
 
     def test_handler_parse_and_invalid_request_errors(self):
         handler = HubMCPHandler(self.runtime)

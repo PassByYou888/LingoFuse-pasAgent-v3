@@ -324,7 +324,7 @@ class SessionApiTests(unittest.TestCase):
 
     def test_session_api_roles_history_and_chat_bridge(self):
         manifest = self._http("GET", "/api/manifest", token=VIEWER_TOKEN).json()
-        self.assertEqual(manifest["hub_version"], "0.10.0")
+        self.assertEqual(manifest["hub_version"], "0.11.0")
         self.assertTrue(manifest["chat_sessions"]["enabled"])
         self.assertEqual(manifest["chat_sessions"]["api_prefix"], "/api/sessions")
 
