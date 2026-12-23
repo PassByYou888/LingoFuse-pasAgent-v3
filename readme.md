@@ -177,6 +177,8 @@ pasAgent v3 采用 **“四大核心应用组件 + 一个辅助工具”** 的�
 
 **[`llm_test`](src/llm_test.py)**：命令行 REPL 测试客户端；调试 LLM 服务。
 
+**[`asr_polish`](src/asr_polish.py)**：中文听写润色客户端；把 ASR 识别文本经 LingoFuse 交给 LLM 服务整理成书面文本（zASR-zh-context 第四阶段默认连接器）。
+
 **[`llm_tool_v3`](src/llm_tool_v3.lpr)**：**Pascal GUI 演示客户端**；演示 `llm_client_v3.pas` 完整用法：多会话 / 流式输出 / 多模态。
 
 **[`HealthCheck`](src/CreateHealthCheck/HealthCheck.lpr)**：环境健康检查；首次部署验证。
@@ -409,6 +411,7 @@ flowchart LR
 
 **文档** → **[src/LingoFuse_LLM_Service_CLI_guide.md](src/LingoFuse_LLM_Service_CLI_guide.md)**
 **模型部署** → **[src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md](src/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Reasoning-UD-IQ4_XS.md)**
+**听写润色示例（与 zASR-zh-context 联动）** → **[ASR_Polish_Guide.md](ASR_Polish_Guide.md)**
 
 ---
 
@@ -569,6 +572,8 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 **[`bridge`](src/lingofuse/bridge.py)**：🌐 **HTTP 桥接网关**；Web 生态的你。
 
 **[`llm_test`](src/llm_test.py)**：🧪 **命令行 REPL**；调试 LLM 的你。
+
+**[`asr_polish`](src/asr_polish.py)**：📝 **中文听写润色客户端**；把一段 ASR 文本交给 LLM 服务做保守书面化整理的你（使用说明见 [`ASR_Polish_Guide.md`](ASR_Polish_Guide.md)）。
 
 **[`llm_tool_v3`](src/llm_tool_v3.lpr)**：🖼️ **Pascal GUI 演示客户端**；学习 SDK 用法的你。
 
