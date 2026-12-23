@@ -76,6 +76,11 @@ class HubRuntime:
                 workflows=self.config.workflows,
                 max_parallel_tasks=self.config.max_parallel_tasks,
                 max_parallel_nodes=self.config.max_parallel_nodes,
+                trace_file=(
+                    self.config.evaluation_trace_file
+                    if self.config.evaluation_enabled
+                    else None
+                ),
             )
             self.orchestrator.register_tools(self.registry)
             self.triggers = TriggerManager(

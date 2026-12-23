@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
-HUB_VERSION = "0.7.0"
+HUB_VERSION = "0.8.0"
 RISK_LEVELS = ("read", "write", "execute")
 
 
@@ -47,6 +47,7 @@ class CapabilityManifest:
     context: Dict[str, Any] = field(default_factory=dict)
     orchestration: Dict[str, Any] = field(default_factory=dict)
     deployment: Dict[str, Any] = field(default_factory=dict)
+    evaluation: Dict[str, Any] = field(default_factory=dict)
     interfaces: List[str] = field(
         default_factory=lambda: ["cli", "http-relay", "openai-compatible"]
     )

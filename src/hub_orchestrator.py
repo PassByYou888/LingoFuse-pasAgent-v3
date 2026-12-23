@@ -83,13 +83,50 @@ def _compact_agent_result(data: Dict[str, Any]) -> Dict[str, Any]:
     tool_calls = data.get("tool_calls")
     if not isinstance(tool_calls, list):
         tool_calls = []
-    return {
+    compact = {
         "ok": bool(data.get("ok")),
         "answer": _sanitize(str(data.get("answer") or "")),
         "error": _sanitize(str(data.get("error") or ""))[:2000],
         "steps": int(data.get("steps") or 0),
         "tool_calls": _sanitize(tool_calls[:50]),
+        "model": str(data.get("model") or ""),
+        "provider": str(data.get("provider") or ""),
     }
+    usage = _normalize_usage(data.get("usage"))
+    if usage:
+        compact["usage"] = usage
+    return compact
+
+
+def _normalize_usage(usage: Any) -> Dict[str, int]:
+    if not isinstance(usage, dict):
+        return {}
+    prompt = usage.get("prompt_tokens", usage.get("input_tokens", 0))
+    completion = usage.get("completion_tokens", usage.get("output_tokens", 0))
+    try:
+        prompt_int = max(0, int(prompt or 0))
+        completion_int = max(0, int(completion or 0))
+        total_int = max(0, int(usage.get("total_tokens") or 0))
+    except (TypeError, ValueError):
+        return {}
+    if total_int <= 0:
+        total_int = prompt_int + completion_int
+    if prompt_int == 0 and completion_int == 0 and total_int == 0:
+        return {}
+    return {
+        "prompt_tokens": prompt_int,
+        "completion_tokens": completion_int,
+        "total_tokens": total_int,
+    }
+
+
+def _merge_usage(target: Dict[str, int], usage: Any) -> None:
+    normalized = _normalize_usage(usage)
+    if not normalized:
+        return
+    target["prompt_tokens"] = int(target.get("prompt_tokens") or 0) + normalized["prompt_tokens"]
+    target["completion_tokens"] = int(target.get("completion_tokens") or 0) + normalized["completion_tokens"]
+    target["total_tokens"] = int(target.get("total_tokens") or 0) + normalized["total_tokens"]
 
 
 def _agent_result_to_dict(result: Any) -> Dict[str, Any]:
@@ -119,11 +156,19 @@ def _agent_result_to_dict(result: Any) -> Dict[str, Any]:
 class TaskStore:
     """Persistent task records with an append-only JSONL audit trail."""
 
-    def __init__(self, directory: Path, audit_file: Path) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        audit_file: Path,
+        trace_file: Optional[Path] = None,
+    ) -> None:
         self.directory = Path(directory)
         self.audit_file = Path(audit_file)
+        self.trace_file = Path(trace_file) if trace_file else None
         self.directory.mkdir(parents=True, exist_ok=True)
         self.audit_file.parent.mkdir(parents=True, exist_ok=True)
+        if self.trace_file is not None:
+            self.trace_file.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
 
     def _task_path(self, task_id: str) -> Path:
@@ -224,6 +269,19 @@ class TaskStore:
         }
         with self.audit_file.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+        if self.trace_file is not None:
+            trace = {
+                "schema_version": 1,
+                "kind": "pasagent-hub-span",
+                "trace_id": task_id,
+                "task_id": task_id,
+                "event": event,
+                "ts": line["ts"],
+                "attributes": line["detail"],
+                "source": "orchestrator",
+            }
+            with self.trace_file.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(trace, ensure_ascii=False) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +415,7 @@ class Orchestrator:
         policy: Any = None,
         tasks_dir: Optional[Path] = None,
         audit_file: Optional[Path] = None,
+        trace_file: Optional[Path] = None,
         subagents: Optional[Dict[str, Dict[str, Any]]] = None,
         workflows: Optional[Dict[str, Dict[str, Any]]] = None,
         max_parallel_tasks: int = 4,
@@ -370,6 +429,7 @@ class Orchestrator:
         self.store = TaskStore(
             tasks_dir or (state_root / "tasks"),
             audit_file or (state_root / "orchestration.jsonl"),
+            trace_file,
         )
         self.subagents: Dict[str, Dict[str, Any]] = copy.deepcopy(subagents or {})
         self.workflows: Dict[str, Dict[str, Any]] = copy.deepcopy(workflows or {})
@@ -595,6 +655,9 @@ class Orchestrator:
                     "ok": status == "succeeded",
                     "answer": data.get("answer", ""),
                     "error": error,
+                    "model": str(data.get("model") or ""),
+                    "provider": str(data.get("provider") or ""),
+                    "usage": _normalize_usage(data.get("usage")),
                     "started_at": started,
                     "finished_at": _utc_now(),
                 }
@@ -824,6 +887,29 @@ class Orchestrator:
                 answer = _stringify(last_state.get("result"))
             else:
                 answer = str(last_state.get("answer") or "")
+        total_usage: Dict[str, int] = {}
+        model_breakdown: Dict[str, Dict[str, Any]] = {}
+        for state in node_states.values():
+            if not isinstance(state, dict) or state.get("type") != "agent":
+                continue
+            usage = _normalize_usage(state.get("usage"))
+            if not usage:
+                continue
+            _merge_usage(total_usage, usage)
+            provider = str(state.get("provider") or "")
+            model = str(state.get("model") or "")
+            key = f"{provider}/{model}" if provider else model or "unknown"
+            entry = model_breakdown.setdefault(
+                key,
+                {
+                    "provider": provider,
+                    "model": model,
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    "agent_calls": 0,
+                },
+            )
+            _merge_usage(entry["usage"], usage)
+            entry["agent_calls"] = int(entry.get("agent_calls") or 0) + 1
         result = {
             "ok": True,
             "answer": _sanitize(answer),
@@ -831,6 +917,8 @@ class Orchestrator:
             "steps": len(nodes),
             "tool_calls": [],
             "nodes": _sanitize(node_states),
+            "usage": total_usage,
+            "model_breakdown": model_breakdown,
         }
         self.store.update(
             task_id,

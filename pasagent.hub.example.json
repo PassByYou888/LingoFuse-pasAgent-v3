@@ -132,6 +132,25 @@
     },
     "tenants": {}
   },
+  "evaluation": {
+    "enabled": true,
+    "trace_file": ".pasagent/traces.jsonl",
+    "report_dir": ".pasagent/reports",
+    "benchmark_file": "benchmarks/hub_smoke.json",
+    "pricing": {
+      "default": {
+        "prompt_per_1k": 0.0,
+        "completion_per_1k": 0.0
+      }
+    },
+    "gate": {
+      "min_success_rate": 1.0,
+      "max_failures": 0,
+      "max_avg_duration_ms": 60000,
+      "max_cost_usd": 0.0,
+      "no_regressions": true
+    }
+  },
   "sources": {
     "builtin": {
       "enabled": true,

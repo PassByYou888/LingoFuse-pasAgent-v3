@@ -712,6 +712,25 @@ class AgentConfig:
     show_thinking: bool = False
 
 
+def _accumulate_usage(total: Dict[str, int], usage: Any) -> None:
+    """Add one model call's token usage into an aggregate counter."""
+    if not isinstance(usage, dict):
+        return
+    prompt = usage.get("prompt_tokens", usage.get("input_tokens", 0))
+    completion = usage.get("completion_tokens", usage.get("output_tokens", 0))
+    try:
+        prompt_int = max(0, int(prompt or 0))
+        completion_int = max(0, int(completion or 0))
+        total_int = int(usage.get("total_tokens") or 0)
+    except (TypeError, ValueError):
+        return
+    if total_int <= 0:
+        total_int = prompt_int + completion_int
+    total["prompt_tokens"] = int(total.get("prompt_tokens") or 0) + prompt_int
+    total["completion_tokens"] = int(total.get("completion_tokens") or 0) + completion_int
+    total["total_tokens"] = int(total.get("total_tokens") or 0) + total_int
+
+
 @dataclass
 class AgentResult:
     ok: bool
@@ -724,6 +743,7 @@ class AgentResult:
     structured_ok: Optional[bool] = None
     structured_error: str = ""
     capabilities: Optional[Dict[str, Any]] = None
+    usage: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -741,6 +761,8 @@ class AgentResult:
             out["structured_error"] = self.structured_error
         if self.capabilities:
             out["capabilities"] = self.capabilities
+        if self.usage:
+            out["usage"] = dict(self.usage)
         return out
 
 
@@ -911,6 +933,7 @@ class LocalAgent:
         error: str = "",
         structured_ok: Optional[bool] = None,
         structured_error: str = "",
+        usage: Optional[Dict[str, Any]] = None,
     ) -> AgentResult:
         return AgentResult(
             ok=ok,
@@ -923,6 +946,7 @@ class LocalAgent:
             structured_ok=structured_ok,
             structured_error=structured_error,
             capabilities=self.capabilities.to_dict(),
+            usage=dict(usage or {}),
         )
 
     def tool_descriptions(self) -> List[Dict[str, str]]:
@@ -1002,6 +1026,7 @@ class LocalAgent:
         last_error = ""
         steps = 0
         max_steps = max(1, int(self.config.max_steps))
+        usage_totals: Dict[str, int] = {}
 
         for step_idx in range(max_steps):
             steps = step_idx + 1
@@ -1076,6 +1101,8 @@ class LocalAgent:
                         self._emit({"type": "reasoning", "text": text})
                     elif etype == "tool_calls":
                         calls = event.get("calls") or []
+                    elif etype == "usage":
+                        _accumulate_usage(usage_totals, event.get("usage"))
             except Exception as exc:
                 last_error = f"模型调用失败：{exc}"
                 self._emit({"type": "error", "message": last_error})
@@ -1096,6 +1123,7 @@ class LocalAgent:
                     error="" if ok else structured_error,
                     structured_ok=structured_ok,
                     structured_error=structured_error,
+                    usage=usage_totals,
                 )
                 self._emit({"type": "turn_end", "result": result.to_dict()})
                 return result
@@ -1256,6 +1284,7 @@ class LocalAgent:
                 error=last_error,
                 structured_ok=structured_ok,
                 structured_error=structured_error,
+                usage=usage_totals,
             )
         elif structured_ok is False:
             result = self._make_result(
@@ -1266,6 +1295,7 @@ class LocalAgent:
                 error=structured_error,
                 structured_ok=False,
                 structured_error=structured_error,
+                usage=usage_totals,
             )
         else:
             result = self._make_result(
@@ -1276,6 +1306,7 @@ class LocalAgent:
                 error="" if final_answer else "模型没有返回内容",
                 structured_ok=structured_ok,
                 structured_error=structured_error,
+                usage=usage_totals,
             )
         self._emit({"type": "turn_end", "result": result.to_dict()})
         return result

@@ -347,6 +347,75 @@ class HubConfig:
             "tenants": sorted(self.deployment_tenants.keys()),
         }
 
+        evaluation = data.get("evaluation")
+        if evaluation is None:
+            evaluation = {}
+        if not isinstance(evaluation, dict):
+            raise HubConfigError("evaluation 必须是 JSON 对象")
+        self.evaluation_enabled = bool(evaluation.get("enabled", True))
+        self.evaluation_trace_file = _resolve_path(
+            self.workspace, evaluation.get("trace_file") or ".pasagent/traces.jsonl"
+        )
+        self.evaluation_report_dir = _resolve_path(
+            self.workspace, evaluation.get("report_dir") or ".pasagent/reports"
+        )
+        self.evaluation_benchmark_file = _resolve_path(
+            self.workspace, evaluation.get("benchmark_file") or "benchmarks/hub_smoke.json"
+        )
+        self.evaluation_pricing: Dict[str, Dict[str, float]] = {}
+        raw_pricing = evaluation.get("pricing")
+        if raw_pricing is None:
+            raw_pricing = {}
+        if not isinstance(raw_pricing, dict):
+            raise HubConfigError("evaluation.pricing 必须是 JSON 对象")
+        for price_key, entry in raw_pricing.items():
+            if not isinstance(entry, dict):
+                raise HubConfigError(f"evaluation.pricing.{price_key} 必须是 JSON 对象")
+            prompt_rate = entry.get("prompt_per_1k", entry.get("input_per_1k", 0.0))
+            completion_rate = entry.get("completion_per_1k", entry.get("output_per_1k", 0.0))
+            try:
+                prompt_value = max(0.0, float(prompt_rate or 0.0))
+                completion_value = max(0.0, float(completion_rate or 0.0))
+            except (TypeError, ValueError) as exc:
+                raise HubConfigError(
+                    f"evaluation.pricing.{price_key} 的价格必须是数字"
+                ) from exc
+            self.evaluation_pricing[str(price_key)] = {
+                "prompt_per_1k": prompt_value,
+                "completion_per_1k": completion_value,
+            }
+        raw_gate = evaluation.get("gate")
+        if raw_gate is None:
+            raw_gate = {}
+        if not isinstance(raw_gate, dict):
+            raise HubConfigError("evaluation.gate 必须是 JSON 对象")
+        try:
+            min_success_rate = float(raw_gate.get("min_success_rate", 1.0))
+            max_failures = int(raw_gate.get("max_failures", 0))
+            max_avg_duration_ms = float(raw_gate.get("max_avg_duration_ms", 0.0) or 0.0)
+            max_cost_usd = float(raw_gate.get("max_cost_usd", 0.0) or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise HubConfigError("evaluation.gate 阈值必须是数字") from exc
+        if not 0.0 <= min_success_rate <= 1.0:
+            raise HubConfigError("evaluation.gate.min_success_rate 必须在 0 到 1 之间")
+        if max_failures < 0 or max_avg_duration_ms < 0 or max_cost_usd < 0:
+            raise HubConfigError("evaluation.gate 阈值不能为负数")
+        self.evaluation_gate: Dict[str, Any] = {
+            "min_success_rate": min_success_rate,
+            "max_failures": max_failures,
+            "max_avg_duration_ms": max_avg_duration_ms,
+            "max_cost_usd": max_cost_usd,
+            "no_regressions": bool(raw_gate.get("no_regressions", True)),
+        }
+        self.evaluation: Dict[str, Any] = {
+            "enabled": self.evaluation_enabled,
+            "trace_file": str(self.evaluation_trace_file),
+            "report_dir": str(self.evaluation_report_dir),
+            "benchmark_file": str(self.evaluation_benchmark_file),
+            "pricing_keys": sorted(self.evaluation_pricing.keys()),
+            "gate": dict(self.evaluation_gate),
+        }
+
         sources = data.get("sources")
         if sources is None:
             sources = {}
@@ -528,6 +597,8 @@ class HubConfig:
             "deployment_port": self.deployment_port,
             "deployment_auth_enabled": self.deployment_auth_enabled,
             "deployment_tenants": sorted(self.deployment_tenants.keys()),
+            "evaluation_enabled": self.evaluation_enabled,
+            "benchmark_file": str(self.evaluation_benchmark_file),
         }
 
     def manifest(self, policy: Optional[PermissionPolicy] = None) -> Dict[str, Any]:
@@ -649,6 +720,7 @@ class HubConfig:
                 "roles": ["admin", "operator", "viewer"],
                 "tenants": sorted(self.deployment_tenants.keys()),
             },
+            evaluation=dict(self.evaluation),
         )
         return manifest.to_dict()
 
