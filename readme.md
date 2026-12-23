@@ -499,6 +499,8 @@ flowchart TB
 然后配置 LM Studio / Claude Desktop 的 MCP 设置即可。
 
 > **LM Studio 本地连接**：`llm_proxy` / `llm_proxy_tool` 的默认后端已统一为 `http://127.0.0.1:1234/v1`；配置生成器支持 `--install-lmstudio`，会把 `lingofuse-backend` 合并进 `~/.lmstudio/mcp.json`（保留其他 MCP 服务并备份）。完整步骤、各组件连接方式与实测说明见 [`src/LMStudio_Connection_Guide.md`](src/LMStudio_Connection_Guide.md)。
+>
+> **Python 本地智能体核心**：`src/local_agent.py` + `src/agent_tools.py` 直接使用 Python 驱动 LM Studio 等 OpenAI 兼容本地后端，支持多步智能体循环、内置工具、多模态图片输入、多轮会话持久化与可选 MCP/Pascal 工具桥；不启用 MCP 时不需要 LingoFuse 原生库。使用说明与实测记录见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)。
 
 ---
 
@@ -560,6 +562,8 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 **[`llm_client_v3`](src/llm_client_v3.pas)**：📦 **Pascal 客户端 SDK**（含 GUI 演示 `llm_tool_v3`）；自研 Pascal 客户端的你。
 
 **[`llm_service`](src/llm_service.py)**：🟢 **本地推理服务**（可封装成小工具）；断网 / 验证模型 / 深度嵌入的你。
+
+**[`local_agent`](src/local_agent.py)**：🧠 **Python 本地智能体核心**（多步工具循环、多模态图片、会话持久化、可选 MCP 桥）；把本地大模型当作中枢智能体应用核心的你（使用说明见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)）。
 
 ### 开发工具
 
@@ -665,6 +669,8 @@ flowchart TB
 
 **[src/QUICK_START_LLM_STACK.md](src/QUICK_START_LLM_STACK.md)**：**LLM 栈快速上手**。
 
+**[src/Agent_Core_Guide.md](src/Agent_Core_Guide.md)**：🧠 **Python 本地智能体核心指南**（多步工具调用、多模态图片输入、会话持久化、MCP 可选桥接与实测记录）。
+
 **[src/pascal_agent_api_ref_json.md](src/pascal_agent_api_ref_json.md)**：`agent_main` / `register_agent` JSON 结构详解。
 
 **[src/lingofuse/Bridge_User_Guide.md](src/lingofuse/Bridge_User_Guide.md)**：HTTP 桥接网关使用指南。
@@ -757,7 +763,7 @@ git clone --recursive https://github.com/PassByYou888/LingoFuse.git
 
 **我想把 LLM 塞进自己的项目**：**用 [`llm_service`](src/llm_service.py) + `llm_client_v3`**，就是一个本地 LLM 小工具。
 
-**有 Python 客户端吗？**：**没有**——Python 天生能接智能体生态（LangChain / OpenAI SDK / …），不需要绕道。
+**有 Python 智能体客户端吗？**：**有**——[`src/local_agent.py`](src/local_agent.py) 是独立 Python 本地智能体核心，直接驱动 LM Studio 等 OpenAI 兼容后端，支持多步工具调用、图片输入、会话持久化与可选 MCP 桥；详见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)。
 
 **MCP-API 生成器支持哪些语言？**：**几十种目标语言**——不再局限于双语言，详见 **[LingoFuse-Tools](https://github.com/PassByYou888/LingoFuse-Tools)**。
 

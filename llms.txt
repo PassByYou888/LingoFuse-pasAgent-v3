@@ -12,7 +12,7 @@
 - **Repository (v2, still maintained)**: https://github.com/PassByYou888/LingoFuse-pasAgent
 - **License**: MIT
 - **Status**: Active development (v3 project started 2026)
-- **Latest doc revision**: 2026-09-17
+- **Latest doc revision**: 2026-12-23
 - **Relationship to v2**: **Parallel branch** — v2 still works and is still maintained; v3 targets multimodal collaboration scenarios
 - **Why a new repo**: Multimodal is a *derivative mechanism* requiring coordinated changes across `llm_service` / `llm_proxy` / `llm_proxy_tool` / `llm_client_v3`. Independent repo avoids destabilizing v2.
 - **Core mechanism**: MCP (Model Context Protocol) + Pascal + LingoFuse RPC + Multimodal attachments
@@ -29,6 +29,7 @@
 - **Related project**: LingoFuse — https://github.com/PassByYou888/LingoFuse
 - **Related project**: zIPC — https://github.com/PassByYou888/zIPC
 - **ASR dictation polish client**: `src/asr_polish.py` — conservative Chinese dictation polish over LingoFuse LLM services; guide: `ASR_Polish_Guide.md`
+- **Python local agent core**: `src/local_agent.py` + `src/agent_tools.py` — standalone Python agent runtime for OpenAI-compatible local backends (LM Studio); multi-step tool loop, built-in workspace tools, multimodal image input, persistent sessions, JSONL traces, optional lazy MCP/Pascal tool bridge; guide: `src/Agent_Core_Guide.md`.
 - **LM Studio local LLM connection**: default backend URL `http://127.0.0.1:1234/v1`; all connection paths (proxy, tool bridge, MCP stdio, Pascal SDK, ASR polish) are documented in `src/LMStudio_Connection_Guide.md`; `generate_agent_json.py --install-lmstudio` merges the MCP server entry into `~/.lmstudio/mcp.json`.
 - **Companion ASR post-processing project**: zASR-zh-context — https://github.com/PassByYou888/zASR-zh-context (Gitee mirror: https://gitee.com/passbyyou888/zASR-zh-context)
 

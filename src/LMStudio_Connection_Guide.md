@@ -107,3 +107,18 @@ python -X utf8 src/asr_polish.py `
 - 工具不触发：确认模型支持 `tool_calls`，并检查 `llm_proxy_tool` 日志中是否出现 `MCP tools loaded` 与 `executing ... tool call(s)`。
 - MCP 握手失败：检查 LM Studio `mcp.json` 中 `lingofuse-backend` 的 `command` 与参数路径是否指向本机真实的 Python 与 `mcp_api_tool.py`；确认 `pascal_agent_service` 正在运行。
 - 中文乱码或模型答非所问：Pascal 控制台测试程序需保存为 UTF-8 并加 `{$CODEPAGE UTF8}`，否则中文字符串在发送前已变成乱码。
+
+## 9. Python 本地智能体核心 `local_agent`
+
+除了通过 LingoFuse 端点转发，pasAgent v3 还提供纯 Python 的本地智能体核心 `src/local_agent.py`。它直接调用 LM Studio 的 OpenAI 兼容接口，由 Python 执行多步工具循环，支持内置文件、搜索、计算、时间工具，支持 `--image` 多模态图片输入，支持 `--session-file` 多轮会话持久化，并可通过 `--enable-mcp` 按需挂载 LingoFuse/Pascal 工具。
+
+```powershell
+# 文本模型：多步工具调用
+python -X utf8 src/local_agent.py --workspace . --prompt "请用 calculate 工具计算 (123*45)+7" --json
+
+# 视觉模型：把主权重与 mmproj 放在 LM Studio 同一模型目录后加载
+lms load qwen3-vl-4b-instruct -y --gpu max -c 8192
+python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "描述这张图片"
+```
+
+不启用 `--enable-mcp` 时不需要 LingoFuse 原生库；启用后若后端未启动，会在标准错误给出警告并继续使用内置工具，标准输出保持干净 JSON。完整说明、参数与实测记录见 `src/Agent_Core_Guide.md`。

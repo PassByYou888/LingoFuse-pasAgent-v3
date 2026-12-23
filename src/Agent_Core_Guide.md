@@ -1,0 +1,217 @@
+# pasAgent Python 本地智能体核心（local_agent）
+
+本页说明 pasAgent v3 新增的 Python 本地智能体核心：`src/local_agent.py` 与 `src/agent_tools.py`。它把本地大语言模型从“单轮输入输出”升级为真正的多步智能体运行时，默认直接对接 LM Studio 等 OpenAI 兼容本地后端，同时支持多模态图片输入、多轮会话、工具调用与可选 MCP/Pascal 工具桥。
+
+## 1. 定位与设计目标
+
+这个核心是 pasAgent 后续作为“中枢智能体应用核心”的 Python 底座，重点解决四个问题：
+
+- 智能体循环放在 Python 侧：模型负责推理与决定是否调用工具，Python 负责执行工具、回填结果、继续推理，直到得到最终回答。
+- 本地模型优先：默认后端是 `http://127.0.0.1:1234/v1`，只要 LM Studio Local Server 打开即可使用，不需要云端账号。
+- 多模态输入：用户消息可以携带本地图片，自动转成 `image_url` data URL 发给视觉模型。
+- 可扩展：内置文件、搜索、计算、时间等工具；可以通过 Python API 注册自己的工具；也可以按需挂载 LingoFuse/Pascal 的 MCP 工具，但默认不依赖 LingoFuse 原生库。
+
+已有的 `llm_proxy`、`llm_proxy_tool`、`llm_service`、`mcp_api_tool` 仍然保留，分别服务纯对话代理、Pascal 工具桥、本地嵌入推理与 MCP 网关。`local_agent` 是新增的独立 Python 智能体核心，不替换既有组件的既有协议。
+
+## 2. 环境要求
+
+- Python 3.10 及以上；本机使用 Python 3.14 实测。
+- 仅使用 Python 标准库，不需要额外安装 pip 依赖。
+- 本地后端为 OpenAI 兼容服务，推荐 LM Studio。
+- 纯文本智能体可使用 `qwen3-4b-instruct-2507` 等支持 Function Calling 的模型。
+- 图片输入需要加载支持视觉输入的多模态模型，例如 `qwen3-vl-4b-instruct`。
+
+## 3. 快速开始
+
+启动 LM Studio 本地服务并加载文本模型：
+
+```powershell
+lms server start --port 1234 --bind 127.0.0.1
+lms load qwen3-4b-instruct-2507 -y --gpu max -c 8192
+```
+
+确认后端模型列表：
+
+```powershell
+python -X utf8 src/local_agent.py --list-models
+```
+
+单次执行一个带工具调用的任务：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --prompt "请使用 calculate 工具计算 (123*45)+7，然后告诉我结果" --max-steps 4 --json
+```
+
+进入交互式多轮会话：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --model qwen3-4b-instruct-2507
+```
+
+交互模式中输入 `/help` 查看命令，输入 `/quit` 退出。常用命令包括：
+
+- `/tools` 查看当前工具。
+- `/image 图片路径` 暂存下一轮用户消息的图片。
+- `/clear` 清空当前会话。
+- `/quit` 退出。
+
+## 4. 模型与角色配置
+
+不传 `--model` 时，智能体会调用 `GET /v1/models`，自动跳过名称包含 `embed`、`rerank`、`whisper`、`asr` 的模型，选择第一个可用对话模型。也可以通过环境变量配置默认值：
+
+- `PASAGENT_BACKEND_URL`：本地后端地址，默认 `http://127.0.0.1:1234/v1`。
+- `PASAGENT_MODEL`：默认模型标识。
+- `PASAGENT_API_KEY`：本地后端占位密钥，默认 `lm-studio`。
+- `PASAGENT_PROFILE`：默认角色。
+
+内置角色通过 `--profile` 选择：
+
+- `general`：通用本地智能体，默认中文回答。
+- `coding`：编程、读代码、改文件、验证。
+- `office`：会议、文档、邮件与计划整理。
+- `speech`：中文转写纠错与保守润色。
+- `vision`：带图片的多模态任务。
+
+还可以通过 `--system "附加指令"` 追加自定义系统提示词。
+
+## 5. 内置工具与安全边界
+
+默认启用工具时，`agent_tools.py` 会在工作区内注册以下工具：
+
+- `get_current_time`：获取本机时间，可传 `Asia/Shanghai` 等 IANA 时区名。
+- `list_directory`：列出工作区目录，支持递归，最多返回 200 条，自动跳过 `.git`、`__pycache__` 等目录。
+- `read_text_file`：读取工作区 UTF-8 文本，支持起止行与最大字符数限制。
+- `write_text_file`：写入或追加工作区文件；`--read-only` 时不注册该工具。
+- `search_text`：在工作区文本中搜索关键字，返回文件、行号与匹配行。
+- `calculate`：基于 AST 安全求值的数学表达式计算，支持常见运算、幂与 `sqrt`、`sin`、`cos`、`log` 等函数。
+- `run_python`：仅在 `--allow-python` 时注册，以子进程运行 Python 代码，默认超时 30 秒，最大 120 秒。
+- `run_command`：仅在 `--allow-shell` 时注册，以子进程运行命令，默认超时 30 秒，最大 120 秒。
+
+安全约定：
+
+- 文件工具只允许访问 `--workspace` 目录内的路径，越界路径会被拒绝。
+- 默认允许写工作区，但可用 `--read-only` 禁止写工具。
+- 默认不允许 Python 代码执行与 Shell 命令，需要显式开启。
+- 默认工具关闭时使用 `--no-tools`，模型不会收到任何工具 schema。
+- 每轮默认最多 8 个推理步骤、30 次工具调用、单次工具结果最多 12000 字符，可分别用 `--max-steps`、`--max-tool-calls`、`--max-tool-result-chars` 调整。
+- 工具参数解析失败会作为失败结果回填模型，不会让进程崩溃；达到最大步骤且模型仍要调用工具时，会如实返回错误并补齐未执行的工具结果消息。
+
+## 6. 可选 MCP/Pascal 工具桥
+
+如果已有 LingoFuse 后端与 Pascal 工具提供者，可以在启动时加 `--enable-mcp`：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --enable-mcp --list-tools
+```
+
+默认参数是 `--mcp-endpoint ipc:agent`、`--mcp-timeout-ms 5000`、`--mcp-reg-agent-app local_agent`；也可以显式传工具提供者应用名和 API 名。导入 `language_middleware` 是懒加载的，只有启用 `--enable-mcp` 才会加载原生库。
+
+当 LingoFuse 服务未启动时，连接失败不会阻断内置工具：标准错误会给出警告，标准输出仍然只包含内置工具清单或 JSON 结果。LingoFuse 原生库会直接向标准输出写日志，本核心在加载、调用和关闭阶段都做了标准输出隔离，保证 `--json` 输出可解析。
+
+## 7. 多模态图片输入
+
+使用 `--image` 传入本地图片，可重复多次：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "请描述图片内容并读出其中的文字" --json
+```
+
+支持格式为 `.png`、`.jpg`、`.jpeg`、`.webp`，单张图片默认上限 20 MB。图片会按扩展名生成 `data:image/...;base64,...` 并作为 OpenAI 多模态消息的 `image_url` 内容发送。`--image-detail` 可取 `auto`、`low`、`high`，默认 `auto`。
+
+要让 LM Studio 识别带视觉投影的 GGUF 模型，需要把主权重与 `mmproj` 文件放在同一个模型目录下。本机实测有效的目录结构是：
+
+```text
+Qwen/Qwen3-VL-4B-Instruct-GGUF/
+  Qwen3-VL-4B-Instruct-Q4_K_M.gguf
+  mmproj-Qwen3VL-4B-Instruct-F16.gguf
+```
+
+`lms ls --json` 中该模型的 `vision` 字段应为 `true`。加载后使用 `--model qwen3-vl-4b-instruct --profile vision` 即可。若当前加载的是纯文本模型，图片消息会被后端拒绝或忽略，这不是本地智能体本身的问题。
+
+默认保存会话时不会保留图片 base64，只写入占位文本，避免会话文件膨胀；如果确实需要保留，加 `--persist-images`。
+
+## 8. 会话持久化与执行轨迹
+
+多轮会话用 `--session-file` 指定 JSON 文件：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --session-file sessions/demo.json --prompt "请记住暗号：青龙-42" --json
+python -X utf8 src/local_agent.py --workspace . --session-file sessions/demo.json --prompt "我刚才让你记住的暗号是什么" --json
+```
+
+每轮回答结束后自动保存，下次启动时自动加载。会话文件只保存消息列表，不保存模型密钥。
+
+`--trace-file` 会把每次运行的提示词、模型、图片列表、结果与工具调用事件追加为 JSONL，便于排查智能体往返过程：
+
+```powershell
+python -X utf8 src/local_agent.py --workspace . --prompt "读取 hello.txt 并总结" --trace-file traces/run.jsonl --json
+```
+
+## 9. 作为 Python 模块使用
+
+可以直接在 Python 中导入 `LocalAgent`，把它嵌入自己的应用或后续中枢服务：
+
+```python
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path("src").resolve()))
+
+from agent_tools import ToolRegistry, ToolSpec
+from local_agent import AgentConfig, LocalAgent
+
+config = AgentConfig(
+    backend_url="http://127.0.0.1:1234/v1",
+    model="qwen3-4b-instruct-2507",
+    workspace=".",
+    profile="general",
+    max_steps=6,
+)
+agent = LocalAgent(config)
+result = agent.run_turn("请读取 hello.txt 并总结")
+print(result.ok, result.answer, result.steps, result.tool_calls)
+agent.close()
+```
+
+注册自定义工具时，构造 `ToolSpec` 并注册到 `ToolRegistry`，再传给 `LocalAgent(config, registry=registry)`。处理器接收一个字典参数并返回字典或可 JSON 序列化对象；返回值会被 `tool_result_to_text` 序列化与截断。
+
+多模态调用可以传图片路径列表：
+
+```python
+result = agent.run_turn("这张图里写了什么？", image_paths=["screenshot.png"])
+```
+
+也可以传入 `on_event` 回调接收 `stage`、`content`、`reasoning`、`tool_call`、`tool_result`、`turn_end` 等事件，用于流式界面或日志。
+
+## 10. 本机实测记录
+
+2026-12-23 在本地 Windows 环境配合 LM Studio 做了以下真实验证：
+
+- 文本模型 `qwen3-4b-instruct-2507`：提示“请使用 calculate 工具计算 (123*45)+7，然后告诉我结果”，智能体完成 2 步，工具返回 `5542`，最终回答正确。
+- 文件工具：提示读取工作区 `hello.txt`，智能体调用 `read_text_file` 并正确总结为“你好 pasAgent”。
+- 会话持久化：同一 `--session-file` 连续两轮，第一轮记住“青龙-42”，第二轮正确回答“青龙-42”。
+- 视觉模型 `qwen3-vl-4b-instruct`：对测试图片正确读出英文 `PASAGENT 2026` 并描述右侧红色圆形。
+- 视觉加工具：读取图片中的数字 `2026`，再调用 `calculate` 计算 `2026 * 2`，得到 `4052`。
+- MCP 离线回退：启用 `--enable-mcp` 但 LingoFuse 后端未启动时，标准错误给出警告，`--list-tools` 的标准输出仍是可解析 JSON，列出 6 个内置工具。
+- 单元测试：`python -X utf8 -m unittest discover -s tests -v` 共 6 项全部通过，覆盖工具、路径越界、图片构造、多步工具循环、会话保存与 SSE 工具参数聚合。
+
+## 11. 常见问题
+
+模型连不上：先运行 `python -X utf8 src/local_agent.py --list-models`，确认 LM Studio Local Server 已启动并且端口是 1234；也可以用 `curl.exe http://127.0.0.1:1234/v1/models` 检查。
+
+模型不调用工具：确认加载的模型支持 Function Calling，并且没有传 `--no-tools`；也可以先用 `--max-steps 4 --trace-file` 观察模型是否给出工具调用。
+
+图片没有被理解：确认已加载视觉模型，并且 `lms ls --json` 中该模型 `vision` 为 `true`；同时使用 `--profile vision` 与 `--image`。
+
+中文输出乱码：Python 启动建议加 `-X utf8`，本机实测命令均使用该参数。
+
+工作区报错：确认 `--workspace` 指向存在的目录；文件工具不会接受工作区之外的路径。
+
+MCP 连接失败：未启动 LingoFuse 服务时会自动回退到内置工具；需要 Pascal 工具时，先启动 `pascal_agent_service` 与工具提供者，再带 `--enable-mcp` 启动。
+
+## 12. 后续扩展方向
+
+- 在 `agent_tools.py` 中继续增加业务工具，或把现有 Pascal API 通过 MCP 挂载进来。
+- 在应用层基于 `LocalAgent.run_turn` 与 `on_event` 封装 HTTP 服务、桌面界面或工作流编排。
+- 扩展 `PROFILES` 或通过 `AgentConfig(system_prompt=...)` 定制行业角色。
+- 基于 `--session-file` 与 `--trace-file` 做会话管理、审计和评测集回归。

@@ -504,6 +504,25 @@ cd /opt/lingofuse && ./llm_test
 
 ---
 
+## 10.1 路径 D：Python 本地智能体核心 `local_agent`
+
+如果希望由 Python 自己完成多步推理与工具循环，而不是通过 Pascal 工具桥转发，可直接使用 `src/local_agent.py`。默认连接 `http://127.0.0.1:1234/v1`，不需要启用 LingoFuse 端点：
+
+```powershell
+# 纯文本多步工具调用
+python -X utf8 src/local_agent.py --workspace . --prompt "请用 calculate 工具计算 (123*45)+7，然后告诉我结果" --json
+
+# 交互式会话与持久化
+python -X utf8 src/local_agent.py --workspace . --session-file sessions/demo.json
+
+# 视觉模型图片输入
+python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "请描述图片内容"
+```
+
+需要复用现有 Pascal 工具时再加 `--enable-mcp`；LingoFuse 服务未启动时会给出警告并继续使用内置 Python 工具。完整参数、Python API 与实测记录见 `src/Agent_Core_Guide.md`。
+
+---
+
 ## 11. 相关文档
 
 | 文档 | 说明 |
@@ -516,6 +535,7 @@ cd /opt/lingofuse && ./llm_test
 | `src/llm_client_v3.md` | Pascal 客户端 SDK 文档（含 §16 Structured Output） |
 | `code_generate_mcp.md` | 代码生成器使用手册 |
 | `Build_Guide.md` | 编译指南 |
+| `src/Agent_Core_Guide.md` | Python 本地智能体核心指南 |
 
 ---
 
