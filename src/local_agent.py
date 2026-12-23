@@ -27,8 +27,10 @@ import shlex
 import socket
 import ssl
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -697,6 +699,8 @@ class AgentConfig:
     max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS
     max_tool_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS
     max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS
+    parallel_tool_calls: bool = False
+    max_parallel_tool_calls: int = 4
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
     response_format: Optional[Dict[str, Any]] = None
@@ -951,6 +955,7 @@ class LocalAgent:
         image_paths: Optional[List[str]] = None,
         *,
         on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AgentResult:
         self._event_callback = on_event
         self._emit({"type": "turn_start"})
@@ -1001,6 +1006,9 @@ class LocalAgent:
         for step_idx in range(max_steps):
             steps = step_idx + 1
             is_last_step = step_idx == max_steps - 1
+            if cancel_event is not None and cancel_event.is_set():
+                last_error = "任务已取消"
+                break
             if self.context is not None:
                 system_prompt = self.context.build_system_prompt(
                     self.system_prompt, user_text
@@ -1110,6 +1118,22 @@ class LocalAgent:
                 last_error = f"达到最大步骤数（{max_steps}），模型仍请求调用工具"
                 break
 
+            if cancel_event is not None and cancel_event.is_set():
+                for call in normalized_calls:
+                    name = call["function"]["name"]
+                    self.session.add_tool_result(
+                        call["id"],
+                        name,
+                        json.dumps(
+                            {"ok": False, "error": "任务已取消，工具未执行"},
+                            ensure_ascii=False,
+                        ),
+                    )
+                last_error = "任务已取消"
+                break
+
+            prepared_calls: List[Dict[str, Any]] = []
+            registry_tools = self.registry.tools
             for call in normalized_calls:
                 call_id = call["id"]
                 fn = call.get("function") or {}
@@ -1132,38 +1156,95 @@ class LocalAgent:
                     "arguments": args if not parse_error else args_raw,
                     "step": steps,
                 })
-                if parse_error:
-                    tool_result: Any = {"ok": False, "error": parse_error}
-                elif total_tool_calls >= self.config.max_tool_calls:
-                    tool_result = {
-                        "ok": False,
-                        "error": f"本轮工具调用预算已用尽（{self.config.max_tool_calls}）",
-                    }
-                else:
-                    total_tool_calls += 1
-                    tool_result = self.registry.call(
-                        name, args, policy=self.policy
-                    )
+                prepared_calls.append({
+                    "call_id": call_id,
+                    "name": name,
+                    "args": args,
+                    "args_raw": args_raw,
+                    "parse_error": parse_error,
+                    "result": None,
+                })
+
+            can_parallel = (
+                bool(self.config.parallel_tool_calls)
+                and len(prepared_calls) > 1
+                and all(not item["parse_error"] for item in prepared_calls)
+                and all(
+                    item["name"] in registry_tools
+                    and getattr(registry_tools[item["name"]], "risk", "read") == "read"
+                    for item in prepared_calls
+                )
+                and (self.config.max_tool_calls - total_tool_calls) >= len(prepared_calls)
+            )
+
+            if can_parallel:
+                max_workers = max(
+                    1, min(int(self.config.max_parallel_tool_calls or 4), len(prepared_calls))
+                )
+                with ThreadPoolExecutor(
+                    max_workers=max_workers,
+                    thread_name_prefix="pasagent-tool",
+                ) as pool:
+                    futures = []
+                    for item in prepared_calls:
+                        futures.append(pool.submit(
+                            self.registry.call,
+                            item["name"],
+                            item["args"],
+                            policy=self.policy,
+                        ))
+                    for item, future in zip(prepared_calls, futures):
+                        try:
+                            item["result"] = future.result()
+                        except Exception as exc:
+                            item["result"] = {
+                                "ok": False,
+                                "error": f"{type(exc).__name__}: {exc}",
+                            }
+                total_tool_calls += len(prepared_calls)
+            else:
+                for item in prepared_calls:
+                    if item["parse_error"]:
+                        item["result"] = {"ok": False, "error": item["parse_error"]}
+                    elif total_tool_calls >= self.config.max_tool_calls:
+                        item["result"] = {
+                            "ok": False,
+                            "error": f"本轮工具调用预算已用尽（{self.config.max_tool_calls}）",
+                        }
+                    else:
+                        total_tool_calls += 1
+                        item["result"] = self.registry.call(
+                            item["name"], item["args"], policy=self.policy
+                        )
+
+            for item in prepared_calls:
+                name = item["name"]
+                parse_error = item["parse_error"]
+                tool_result = item["result"]
                 result_text = tool_result_to_text(
                     tool_result,
                     self.config.max_tool_result_chars,
                 )
-                self.session.add_tool_result(call_id, name, result_text)
+                self.session.add_tool_result(item["call_id"], name, result_text)
                 preview = result_text[:240]
                 self._emit({
                     "type": "tool_result",
                     "name": name,
                     "ok": bool(isinstance(tool_result, dict) and tool_result.get("ok", True)),
                     "preview": preview,
+                    "parallel": can_parallel,
                 })
                 tool_records.append({
                     "step": steps,
                     "name": name,
-                    "arguments": args if not parse_error else args_raw,
+                    "arguments": item["args"] if not parse_error else item["args_raw"],
                     "ok": bool(isinstance(tool_result, dict) and tool_result.get("ok", True)),
                     "result_preview": preview,
+                    "parallel": can_parallel,
                 })
 
+        if cancel_event is not None and cancel_event.is_set() and not last_error:
+            last_error = "任务已取消"
         self._save_session()
         structured_ok, structured_error = self._structured_fields(final_answer)
         if last_error:

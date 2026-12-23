@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +14,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from agent_tools import ToolRegistry, register_builtin_tools  # noqa: E402
+from agent_tools import ToolRegistry, ToolSpec, register_builtin_tools  # noqa: E402
 from local_agent import (  # noqa: E402
     AgentConfig,
     AgentSession,
@@ -134,6 +135,86 @@ class AgentCoreTests(unittest.TestCase):
         session.save(path, persist_images=True)
         loaded2 = AgentSession.load(path)
         self.assertIn("data:image/png;base64,AAAA", json.dumps(loaded2.messages, ensure_ascii=False))
+
+    def test_parallel_read_only_tool_calls(self):
+        barrier = threading.Barrier(2)
+
+        class ParallelClient:
+            def __init__(self):
+                self.calls = 0
+
+            def stream_chat(self, model, messages, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    yield {
+                        "type": "tool_calls",
+                        "calls": [
+                            {
+                                "id": "call_a",
+                                "type": "function",
+                                "function": {"name": "slow_a", "arguments": "{}"},
+                            },
+                            {
+                                "id": "call_b",
+                                "type": "function",
+                                "function": {"name": "slow_b", "arguments": "{}"},
+                            },
+                        ],
+                    }
+                else:
+                    yield {"type": "content", "text": "并行工具完成"}
+
+        registry = ToolRegistry()
+
+        def handler(label):
+            def run(args):
+                barrier.wait(timeout=2)
+                return {"ok": True, "result": label}
+            return run
+
+        for name in ("slow_a", "slow_b"):
+            registry.register(ToolSpec(
+                name=name,
+                description="parallel test",
+                parameters={"type": "object", "properties": {}},
+                handler=handler(name),
+                source="test",
+                risk="read",
+            ))
+        config = AgentConfig(
+            backend_url="http://127.0.0.1:9/v1",
+            model="stub-model",
+            workspace=str(self.workspace),
+            max_steps=4,
+            parallel_tool_calls=True,
+            max_parallel_tool_calls=2,
+        )
+        client = ParallelClient()
+        agent = LocalAgent(config, client=client, registry=registry)
+        started = time.time()
+        result = agent.run_turn("同时调用两个工具")
+        elapsed = time.time() - started
+        self.assertTrue(result.ok, result.error)
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual(result.answer, "并行工具完成")
+        self.assertEqual([item["name"] for item in result.tool_calls], ["slow_a", "slow_b"])
+        self.assertTrue(all(item["ok"] and item.get("parallel") for item in result.tool_calls))
+
+    def test_cancel_event_prevents_model_and_tool_calls(self):
+        client = StubClient()
+        config = AgentConfig(
+            backend_url="http://127.0.0.1:9/v1",
+            model="stub-model",
+            workspace=str(self.workspace),
+            max_steps=4,
+        )
+        agent = LocalAgent(config, client=client)
+        cancel_event = threading.Event()
+        cancel_event.set()
+        result = agent.run_turn("请计算 2+3*4", cancel_event=cancel_event)
+        self.assertFalse(result.ok)
+        self.assertIn("任务已取消", result.error)
+        self.assertEqual(client.calls, [])
 
 
 class FakeOpenAIHandler(BaseHTTPRequestHandler):

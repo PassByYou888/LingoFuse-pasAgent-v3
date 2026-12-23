@@ -8,6 +8,8 @@
     "permission_mode": "standard",
     "max_steps": 8,
     "max_tool_calls": 30,
+    "parallel_tool_calls": true,
+    "max_parallel_tool_calls": 4,
     "max_history_chars": 180000,
     "enable_tools": true
   },
@@ -45,6 +47,62 @@
       "allow_env": true,
       "allow_file": true
     }
+  },
+  "orchestration": {
+    "enabled": true,
+    "auto_start_triggers": false,
+    "tasks_dir": ".pasagent/tasks",
+    "audit_file": ".pasagent/orchestration.jsonl",
+    "trigger_state_file": ".pasagent/triggers.json",
+    "max_parallel_tasks": 4,
+    "max_parallel_nodes": 4,
+    "subagents": {
+      "researcher": {
+        "description": "负责资料整理与多步检索的子智能体",
+        "profile": "general",
+        "max_steps": 10
+      }
+    },
+    "workflows": {
+      "research_brief": {
+        "description": "先研究再汇总的两步工作流",
+        "nodes": [
+          {
+            "id": "research",
+            "type": "agent",
+            "prompt": "请分析下面的主题并给出关键要点：{{input}}"
+          },
+          {
+            "id": "summary",
+            "type": "agent",
+            "depends_on": ["research"],
+            "prompt": "基于以下研究结果写一份简短摘要：{{nodes.research.answer}}"
+          }
+        ],
+        "output": "{{nodes.summary.answer}}"
+      }
+    },
+    "triggers": [
+      {
+        "id": "hourly_brief",
+        "type": "interval",
+        "enabled": false,
+        "every_seconds": 3600,
+        "action": {
+          "workflow": "research_brief",
+          "input": "最近的 AI 工程进展"
+        }
+      },
+      {
+        "id": "on_error_event",
+        "type": "event",
+        "enabled": false,
+        "event": "task.failed",
+        "action": {
+          "prompt": "请检查失败任务：{{payload}}"
+        }
+      }
+    ]
   },
   "sources": {
     "builtin": {

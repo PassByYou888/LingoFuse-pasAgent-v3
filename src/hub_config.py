@@ -13,8 +13,10 @@ from typing import Any, Dict, List, Optional
 from hub_context import MemoryStore, PlanStore
 from hub_contracts import CapabilityManifest, ConnectorDescriptor
 from hub_checkpoint import CheckpointStore
+from hub_orchestrator import validate_workflow
 from hub_policy import PermissionPolicy
 from hub_secrets import SecretResolver
+from hub_triggers import TriggerError, validate_triggers
 
 
 class HubConfigError(ValueError):
@@ -182,6 +184,91 @@ class HubConfig:
             "approval_rules": [dict(rule) for rule in self.approval_rules],
         }
 
+        orchestration = data.get("orchestration")
+        if orchestration is None:
+            orchestration = {}
+        if not isinstance(orchestration, dict):
+            raise HubConfigError("orchestration 必须是 JSON 对象")
+        self.orchestration_enabled = bool(orchestration.get("enabled", True))
+        self.auto_start_triggers = bool(orchestration.get("auto_start_triggers", False))
+        self.tasks_dir = _resolve_path(
+            self.workspace, orchestration.get("tasks_dir") or ".pasagent/tasks"
+        )
+        self.orchestration_audit_file = _resolve_path(
+            self.workspace, orchestration.get("audit_file") or ".pasagent/orchestration.jsonl"
+        )
+        self.trigger_state_file = _resolve_path(
+            self.workspace, orchestration.get("trigger_state_file") or ".pasagent/triggers.json"
+        )
+        try:
+            self.max_parallel_tasks = max(
+                1, int(orchestration.get("max_parallel_tasks", 4))
+            )
+            self.max_parallel_nodes = max(
+                1, int(orchestration.get("max_parallel_nodes", 4))
+            )
+        except (TypeError, ValueError) as exc:
+            raise HubConfigError(
+                "orchestration.max_parallel_tasks / max_parallel_nodes 必须是正整数"
+            ) from exc
+        subagents_raw = orchestration.get("subagents")
+        if subagents_raw is None:
+            subagents_raw = {}
+        if not isinstance(subagents_raw, dict):
+            raise HubConfigError("orchestration.subagents 必须是对象")
+        self.subagents: Dict[str, Dict[str, Any]] = {}
+        for agent_name, spec in subagents_raw.items():
+            name = str(agent_name or "").strip()
+            if not name:
+                raise HubConfigError("orchestration.subagents 名称不能为空")
+            if not isinstance(spec, dict):
+                raise HubConfigError(f"子智能体 {name} 配置必须是对象")
+            normalized_spec = dict(spec)
+            if "tools" in normalized_spec:
+                tools = normalized_spec["tools"]
+                if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+                    raise HubConfigError(f"子智能体 {name}.tools 必须是字符串数组")
+                normalized_spec["tools"] = [t for t in tools if t.strip()]
+            self.subagents[name] = normalized_spec
+        workflows_raw = orchestration.get("workflows")
+        if workflows_raw is None:
+            workflows_raw = {}
+        if not isinstance(workflows_raw, dict):
+            raise HubConfigError("orchestration.workflows 必须是对象")
+        self.workflows: Dict[str, Dict[str, Any]] = {}
+        for workflow_name, definition in workflows_raw.items():
+            name = str(workflow_name or "").strip()
+            if not name:
+                raise HubConfigError("orchestration.workflows 名称不能为空")
+            try:
+                validate_workflow(name, definition)
+            except Exception as exc:
+                raise HubConfigError(f"orchestration.workflows.{name} 无效：{exc}") from exc
+            self.workflows[name] = dict(definition)
+        try:
+            self.triggers = validate_triggers(orchestration.get("triggers") or [])
+        except TriggerError as exc:
+            raise HubConfigError(f"orchestration.triggers 无效：{exc}") from exc
+        for trigger in self.triggers:
+            action = trigger.get("action") or {}
+            workflow_name = action.get("workflow")
+            if workflow_name and workflow_name not in self.workflows:
+                raise HubConfigError(
+                    f"触发器 {trigger['id']} 引用了未知工作流：{workflow_name}"
+                )
+        self.orchestration: Dict[str, Any] = {
+            "enabled": self.orchestration_enabled,
+            "auto_start_triggers": self.auto_start_triggers,
+            "tasks_dir": str(self.tasks_dir),
+            "audit_file": str(self.orchestration_audit_file),
+            "trigger_state_file": str(self.trigger_state_file),
+            "max_parallel_tasks": self.max_parallel_tasks,
+            "max_parallel_nodes": self.max_parallel_nodes,
+            "subagents": sorted(self.subagents.keys()),
+            "workflows": sorted(self.workflows.keys()),
+            "triggers": len(self.triggers),
+        }
+
         sources = data.get("sources")
         if sources is None:
             sources = {}
@@ -330,6 +417,8 @@ class HubConfig:
             )
         if self.builtin.get("allow_shell") and self.command_mode == "allowlist" and not self.command_allowlist:
             warnings.append("Shell 已启用但命令白名单为空，所有 Shell 命令都会被拒绝")
+        if not self.orchestration_enabled and any(t.get("enabled") for t in self.triggers):
+            warnings.append("orchestration 已禁用，已启用的触发器不会运行")
         api_key = self.agent.get("api_key")
         if SecretResolver.is_reference(api_key) and str(api_key).strip().startswith("env:"):
             env_name = str(api_key).strip()[4:].strip()
@@ -342,6 +431,9 @@ class HubConfig:
             "workspace": str(self.workspace),
             "enabled_mcp_servers": len(enabled_servers),
             "lingofuse_enabled": self.lingofuse_enabled(),
+            "orchestration_enabled": self.orchestration_enabled,
+            "workflows": len(self.workflows),
+            "triggers": len(self.triggers),
         }
 
     def manifest(self, policy: Optional[PermissionPolicy] = None) -> Dict[str, Any]:
@@ -442,6 +534,16 @@ class HubConfig:
                 "checkpoints_enabled": bool(self.checkpoints.get("enabled", True)),
                 "checkpoint_max_entries": int(self.checkpoints.get("max_entries") or 50),
                 "execution_isolation": bool(self.execution.get("isolation", True)),
+            },
+            orchestration={
+                "enabled": self.orchestration_enabled,
+                "auto_start_triggers": self.auto_start_triggers,
+                "subagents": sorted(self.subagents.keys()),
+                "workflows": sorted(self.workflows.keys()),
+                "triggers": len(self.triggers),
+                "max_parallel_tasks": self.max_parallel_tasks,
+                "max_parallel_nodes": self.max_parallel_nodes,
+                "audit_enabled": bool(self.orchestration_audit_file),
             },
         )
         return manifest.to_dict()

@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,8 +33,23 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--health", action="store_true", help="检查连接器健康状态与安全策略")
     action.add_argument("--checkpoints", action="store_true", help="列出工具调用检查点")
     action.add_argument("--rollback", metavar="CHECKPOINT_ID", help="回滚到指定检查点的文件状态")
+    action.add_argument("--workflows", action="store_true", help="列出已配置的工作流")
+    action.add_argument("--list-tasks", action="store_true", help="列出编排任务记录")
+    action.add_argument("--task", metavar="TASK_ID", help="读取单个任务状态")
+    action.add_argument("--cancel-task", metavar="TASK_ID", help="取消任务")
+    action.add_argument("--resume-task", metavar="TASK_ID", help="恢复失败或取消的任务")
+    action.add_argument("--run-workflow", metavar="NAME", help="运行指定工作流")
+    action.add_argument("--spawn-agent", metavar="PROMPT", help="启动子智能体任务")
+    action.add_argument("--triggers", action="store_true", help="列出触发器与运行状态")
+    action.add_argument("--run-due", action="store_true", help="运行到期的定时触发器")
+    action.add_argument("--emit-event", metavar="EVENT_NAME", help="发送事件触发器")
+    action.add_argument("--watch-triggers", action="store_true", help="启动触发器调度循环直到 Ctrl+C")
     action.add_argument("--prompt", help="执行单轮任务")
     action.add_argument("--interactive", action="store_true", help="进入多轮交互模式")
+    parser.add_argument("--agent", default="default", help="子智能体名称（--spawn-agent 使用）")
+    parser.add_argument("--workflow-input", default="", help="工作流 input 文本")
+    parser.add_argument("--event-payload", default="", help="事件 payload（JSON 或纯文本）")
+    parser.add_argument("--background", action="store_true", help="异步提交任务，不等待完成")
     parser.add_argument("--image", action="append", default=[], help="随 --prompt 发送的图片路径，可重复")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     parser.add_argument("--show-thinking", action="store_true", help="打印模型 reasoning 事件")
@@ -67,6 +83,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not (
         args.manifest or args.check or args.list_tools or args.health
         or args.checkpoints or args.rollback
+        or args.workflows or args.list_tasks or args.task or args.cancel_task
+        or args.resume_task or args.run_workflow is not None or args.spawn_agent is not None
+        or args.triggers or args.run_due or args.emit_event or args.watch_triggers
         or args.prompt is not None or args.interactive
     ):
         parser.print_help()
@@ -129,6 +148,184 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0 if report.get("ok") else 1
 
+        def _orchestration_ready() -> bool:
+            if runtime.orchestrator is None:
+                print(json.dumps(
+                    {"ok": False, "error": "orchestration 已在配置中禁用"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return False
+            return True
+
+        if args.workflows:
+            if not _orchestration_ready():
+                return 1
+            payload = {
+                "workflows": {
+                    name: {
+                        "description": str(definition.get("description") or ""),
+                        "nodes": definition.get("nodes") or [],
+                        "output": str(definition.get("output") or ""),
+                    }
+                    for name, definition in runtime.orchestrator.workflows.items()
+                }
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.list_tasks:
+            if not _orchestration_ready():
+                return 1
+            print(json.dumps(
+                runtime.orchestrator.list_tasks(limit=50),
+                ensure_ascii=False,
+                indent=2,
+            ))
+            return 0
+
+        if args.task:
+            if not _orchestration_ready():
+                return 1
+            try:
+                task = runtime.orchestrator.get_task(args.task)
+                print(json.dumps(task, ensure_ascii=False, indent=2))
+                return 0
+            except Exception as exc:
+                print(json.dumps(
+                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return 1
+
+        if args.cancel_task:
+            if not _orchestration_ready():
+                return 1
+            try:
+                result = runtime.orchestrator.cancel_task(args.cancel_task)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0 if result.get("ok") else 1
+            except Exception as exc:
+                print(json.dumps(
+                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return 1
+
+        if args.resume_task:
+            if not _orchestration_ready():
+                return 1
+            try:
+                result = runtime.orchestrator.resume_task(
+                    args.resume_task,
+                    wait=not args.background,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0 if result.get("status") in ("pending", "running", "succeeded") else 1
+            except Exception as exc:
+                print(json.dumps(
+                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return 1
+
+        if args.run_workflow is not None:
+            if not _orchestration_ready():
+                return 1
+            try:
+                result = runtime.orchestrator.run_workflow(
+                    args.run_workflow,
+                    args.workflow_input,
+                    wait=not args.background,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0 if result.get("status") in ("pending", "running", "succeeded") else 1
+            except Exception as exc:
+                print(json.dumps(
+                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return 1
+
+        if args.spawn_agent is not None:
+            if not _orchestration_ready():
+                return 1
+            try:
+                result = runtime.orchestrator.submit_agent(
+                    name="cli",
+                    prompt=args.spawn_agent,
+                    agent=args.agent,
+                    wait=not args.background,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0 if result.get("status") in ("pending", "running", "succeeded") else 1
+            except Exception as exc:
+                print(json.dumps(
+                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                    ensure_ascii=False,
+                    indent=2,
+                ))
+                return 1
+
+        if args.triggers:
+            if not _orchestration_ready():
+                return 1
+            print(json.dumps(
+                runtime.triggers.list_triggers() if runtime.triggers is not None else [],
+                ensure_ascii=False,
+                indent=2,
+            ))
+            return 0
+
+        if args.run_due:
+            if not _orchestration_ready():
+                return 1
+            results = runtime.triggers.run_due(wait=not args.background) if runtime.triggers else []
+            print(json.dumps(results, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.emit_event:
+            if not _orchestration_ready():
+                return 1
+            raw_payload: Any = {}
+            if args.event_payload.strip():
+                try:
+                    parsed_payload = json.loads(args.event_payload)
+                    raw_payload = parsed_payload if isinstance(parsed_payload, dict) else {
+                        "text": args.event_payload
+                    }
+                except json.JSONDecodeError:
+                    raw_payload = {"text": args.event_payload}
+            results = (
+                runtime.triggers.emit_event(
+                    args.emit_event,
+                    payload=raw_payload,
+                    wait=not args.background,
+                )
+                if runtime.triggers else []
+            )
+            print(json.dumps(results, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.watch_triggers:
+            if not _orchestration_ready():
+                return 1
+            if runtime.triggers is None:
+                print(json.dumps({"ok": False, "error": "触发器未初始化"}, ensure_ascii=False, indent=2))
+                return 1
+            runtime.triggers.start_scheduler()
+            print("触发器调度已启动；按 Ctrl+C 停止。")
+            try:
+                while True:
+                    time.sleep(1.0)
+            except KeyboardInterrupt:
+                print()
+            return 0
+
         agent = runtime.build_agent()
         if args.show_thinking:
             def on_event(event: Dict[str, Any]) -> None:
@@ -185,6 +382,70 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(json.dumps(runtime.checkpoints.rollback(text.split(None, 1)[1].strip()), ensure_ascii=False, indent=2))
                 except Exception as exc:
                     print(f"回滚失败：{exc}", file=sys.stderr)
+                continue
+            lowered = text.lower()
+            if lowered in ("/tasks", "/任务"):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                else:
+                    print(json.dumps(runtime.orchestrator.list_tasks(limit=20), ensure_ascii=False, indent=2))
+                continue
+            if lowered.startswith("/task "):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                    continue
+                try:
+                    print(json.dumps(runtime.orchestrator.get_task(text.split(None, 1)[1].strip()), ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"读取任务失败：{exc}", file=sys.stderr)
+                continue
+            if lowered.startswith("/cancel "):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                    continue
+                try:
+                    print(json.dumps(runtime.orchestrator.cancel_task(text.split(None, 1)[1].strip()), ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"取消任务失败：{exc}", file=sys.stderr)
+                continue
+            if lowered.startswith("/resume "):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                    continue
+                try:
+                    print(json.dumps(runtime.orchestrator.resume_task(text.split(None, 1)[1].strip(), wait=True), ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"恢复任务失败：{exc}", file=sys.stderr)
+                continue
+            if lowered in ("/workflows", "/工作流"):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                else:
+                    print(json.dumps(sorted(runtime.orchestrator.workflows.keys()), ensure_ascii=False))
+                continue
+            if lowered.startswith("/workflow "):
+                if runtime.orchestrator is None:
+                    print("编排功能未启用。")
+                    continue
+                parts = text.split(None, 2)
+                payload = parts[1] if len(parts) > 1 else ""
+                wf_input = parts[2] if len(parts) > 2 else ""
+                try:
+                    print(json.dumps(runtime.orchestrator.run_workflow(payload, wf_input, wait=True), ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"运行工作流失败：{exc}", file=sys.stderr)
+                continue
+            if lowered in ("/triggers", "/触发器"):
+                if runtime.triggers is None:
+                    print("触发器未启用。")
+                else:
+                    print(json.dumps(runtime.triggers.list_triggers(), ensure_ascii=False, indent=2))
+                continue
+            if lowered in ("/run-due", "/运行到期"):
+                if runtime.triggers is None:
+                    print("触发器未启用。")
+                else:
+                    print(json.dumps(runtime.triggers.run_due(wait=True), ensure_ascii=False, indent=2))
                 continue
             result = agent.run_turn(text, None, on_event=on_event)
             if args.json:

@@ -10,6 +10,7 @@ through the same ToolSpec/ConnectorDescriptor contracts.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -22,7 +23,9 @@ from hub_config import HubConfig
 from hub_context import HubContext
 from hub_execution import build_isolated_env
 from hub_mcp import add_http_mcp_tools, add_stdio_mcp_tools
+from hub_orchestrator import OrchestrationError, Orchestrator
 from hub_policy import PermissionPolicy
+from hub_triggers import TriggerManager
 from local_agent import AgentConfig, LocalAgent
 
 
@@ -59,6 +62,32 @@ class HubRuntime:
         self.lingofuse_info: Optional[Dict[str, Any]] = None
         self.agent: Optional[LocalAgent] = None
         self.registry = registry if registry is not None else self._build_registry()
+        self.orchestrator: Optional[Orchestrator] = None
+        self.triggers: Optional[TriggerManager] = None
+        if self.config.orchestration_enabled:
+            self.orchestrator = Orchestrator(
+                self.config.workspace,
+                agent_factory=self.build_child_agent,
+                tool_registry=self.registry,
+                policy=self.policy,
+                tasks_dir=self.config.tasks_dir,
+                audit_file=self.config.orchestration_audit_file,
+                subagents=self.config.subagents,
+                workflows=self.config.workflows,
+                max_parallel_tasks=self.config.max_parallel_tasks,
+                max_parallel_nodes=self.config.max_parallel_nodes,
+            )
+            self.orchestrator.register_tools(self.registry)
+            self.triggers = TriggerManager(
+                self.orchestrator,
+                triggers=self.config.triggers,
+                state_file=self.config.trigger_state_file,
+            )
+            self.triggers.register_tools(self.registry)
+            if self.config.auto_start_triggers and any(
+                t.get("enabled") for t in self.config.triggers
+            ):
+                self.triggers.start_scheduler()
 
     def _build_execution_env(self) -> Dict[str, str]:
         extras = self.secrets.resolve_mapping(
@@ -186,6 +215,8 @@ class HubRuntime:
             max_tool_calls=int(agent.get("max_tool_calls") or 30),
             max_tool_result_chars=int(agent.get("max_tool_result_chars") or 12000),
             max_history_chars=int(agent.get("max_history_chars") or 180000),
+            parallel_tool_calls=bool(agent.get("parallel_tool_calls", False)),
+            max_parallel_tool_calls=max(1, int(agent.get("max_parallel_tool_calls") or 4)),
             temperature=agent.get("temperature"),
             max_tokens=agent.get("max_tokens"),
             response_format=response_format,
@@ -207,6 +238,83 @@ class HubRuntime:
             self.agent.mcp_info = self.lingofuse_info
         return self.agent
 
+    def build_child_agent(self, agent_name: str = "default") -> LocalAgent:
+        """Create an isolated agent instance for an orchestration task.
+
+        Sub-agents share the configured model gateway, policy, context and
+        checkpoint store, but always get a fresh in-memory session/trace so
+        concurrent background tasks cannot interleave conversation state.
+        """
+        name = (agent_name or "default").strip() or "default"
+        if name != "default" and name not in self.config.subagents:
+            raise OrchestrationError(f"未知子智能体：{name}")
+        spec = dict(self.config.subagents.get(name) or {})
+        base_agent = self.agent if self.agent is not None else self.build_agent()
+        overrides: Dict[str, Any] = {
+            "session_file": "",
+            "trace_file": "",
+            "persist_images": False,
+        }
+        for key in ("profile", "model", "system_prompt", "image_detail"):
+            if spec.get(key) is not None and str(spec.get(key)).strip():
+                overrides[key] = str(spec[key])
+        for key in ("max_steps", "max_tool_calls", "max_tool_result_chars"):
+            if spec.get(key) is not None:
+                try:
+                    overrides[key] = max(1, int(spec[key]))
+                except (TypeError, ValueError) as exc:
+                    raise OrchestrationError(
+                        f"子智能体 {name}.{key} 必须是正整数"
+                    ) from exc
+        if spec.get("temperature") is not None:
+            try:
+                overrides["temperature"] = float(spec["temperature"])
+            except (TypeError, ValueError) as exc:
+                raise OrchestrationError(f"子智能体 {name}.temperature 必须是数字") from exc
+        if spec.get("max_tokens") is not None:
+            try:
+                overrides["max_tokens"] = max(1, int(spec["max_tokens"]))
+            except (TypeError, ValueError) as exc:
+                raise OrchestrationError(f"子智能体 {name}.max_tokens 必须是正整数") from exc
+        if "enable_tools" in spec:
+            overrides["enable_tools"] = bool(spec["enable_tools"])
+        if "parallel_tool_calls" in spec:
+            overrides["parallel_tool_calls"] = bool(spec["parallel_tool_calls"])
+        if spec.get("max_parallel_tool_calls") is not None:
+            try:
+                overrides["max_parallel_tool_calls"] = max(
+                    1, int(spec["max_parallel_tool_calls"])
+                )
+            except (TypeError, ValueError) as exc:
+                raise OrchestrationError(
+                    f"子智能体 {name}.max_parallel_tool_calls 必须是正整数"
+                ) from exc
+        if "json_output" in spec:
+            overrides["json_output"] = bool(spec["json_output"])
+        if isinstance(spec.get("response_format"), dict):
+            overrides["response_format"] = dict(spec["response_format"])
+        child_config = replace(base_agent.config, **overrides)
+        child_registry = self.registry
+        if spec.get("tools") is not None:
+            child_registry = ToolRegistry(checkpoint_store=self.checkpoints)
+            available = self.registry.tools
+            for tool_name in spec.get("tools") or []:
+                if tool_name not in available:
+                    raise OrchestrationError(
+                        f"子智能体 {name} 引用了未知工具：{tool_name}"
+                    )
+                child_registry.register(available[tool_name])
+        child = LocalAgent(
+            child_config,
+            client=self.client,
+            registry=child_registry,
+            policy=self.policy,
+            context=self.context,
+        )
+        if self.lingofuse_info is not None:
+            child.mcp_info = self.lingofuse_info
+        return child
+
     def manifest(self) -> Dict[str, Any]:
         data = self.config.manifest(self.policy)
         data["diagnostics"] = {
@@ -227,6 +335,11 @@ class HubRuntime:
                 }
                 for info in self.mcp_infos
             ],
+            "orchestration": (
+                self.orchestrator.summary() if self.orchestrator is not None else {
+                    "enabled": False,
+                }
+            ),
         }
         return data
 
@@ -333,6 +446,22 @@ class HubRuntime:
                 "enabled": self.checkpoints is not None,
                 "count": self.checkpoints.count() if self.checkpoints is not None else 0,
             },
+            "orchestration": (
+                {
+                    **self.orchestrator.summary(),
+                    "enabled": True,
+                    "triggers": (
+                        len(self.triggers.triggers) if self.triggers is not None else 0
+                    ),
+                    "scheduler_running": bool(
+                        self.triggers is not None
+                        and self.triggers._thread is not None
+                        and self.triggers._thread.is_alive()
+                    ),
+                }
+                if self.orchestrator is not None
+                else {"enabled": False}
+            ),
             "manifest": self.config.manifest(self.policy),
         }
 
@@ -372,6 +501,7 @@ class HubRuntime:
         old_agent = self.agent
         old_infos = self.mcp_infos
         old_lf = self.lingofuse_info
+        old_triggers = self.triggers
         self.config = new_runtime.config
         self.secrets = new_runtime.secrets
         self.checkpoints = new_runtime.checkpoints
@@ -382,7 +512,14 @@ class HubRuntime:
         self.registry = new_runtime.registry
         self.mcp_infos = new_runtime.mcp_infos
         self.lingofuse_info = new_runtime.lingofuse_info
+        self.orchestrator = new_runtime.orchestrator
+        self.triggers = new_runtime.triggers
         self.agent = None
+        if old_triggers is not None:
+            try:
+                old_triggers.stop_scheduler()
+            except Exception:
+                pass
         self._shutdown_components(old_agent, old_infos, old_lf)
         return self.health()
 
@@ -401,4 +538,9 @@ class HubRuntime:
         return result
 
     def close(self) -> None:
+        if self.triggers is not None:
+            try:
+                self.triggers.close()
+            except Exception:
+                pass
         self._shutdown_components(self.agent, self.mcp_infos, self.lingofuse_info)
