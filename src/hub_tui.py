@@ -21,12 +21,30 @@ from typing import Any, Dict, List, Optional
 try:
     from hub_checkpoint import CheckpointError
     from hub_config import HubConfig, HubConfigError
+    from hub_eval import (
+        EvalError,
+        build_compat_matrix,
+        build_metrics,
+        format_compat_text,
+        format_metrics_text,
+        read_trace,
+        replay_task,
+    )
     from hub_orchestrator import OrchestrationError, WorkflowError
     from hub_runtime import HubRuntime
     from hub_triggers import TriggerError
 except ImportError:  # pragma: no cover - package import fallback
     from .hub_checkpoint import CheckpointError  # type: ignore
     from .hub_config import HubConfig, HubConfigError  # type: ignore
+    from .hub_eval import (  # type: ignore
+        EvalError,
+        build_compat_matrix,
+        build_metrics,
+        format_compat_text,
+        format_metrics_text,
+        read_trace,
+        replay_task,
+    )
     from .hub_orchestrator import OrchestrationError, WorkflowError  # type: ignore
     from .hub_runtime import HubRuntime  # type: ignore
     from .hub_triggers import TriggerError  # type: ignore
@@ -51,6 +69,10 @@ HELP_TEXT = """可用命令：
   event <name> [json]           发送事件
   checkpoints                   列出检查点
   rollback <checkpoint_id>      回滚检查点
+  metrics                       任务成功率、耗时、令牌与成本摘要
+  compat                        连接器兼容矩阵
+  trace <id>                    查看任务结构化追踪记录
+  replay <id>                   回放任务轨迹并校验一致性
   reload                        热重载配置
   clear                         清屏
   help | ?                      显示本帮助
@@ -108,6 +130,7 @@ class HubTUI:
         manifest = self.runtime.manifest()
         orchestration = health.get("orchestration") or {}
         deployment = manifest.get("deployment") or {}
+        evaluation = manifest.get("evaluation") or {}
         counts = orchestration.get("tasks") or {}
         lines: List[str] = []
         lines.append(self._title("pasAgent Hub TUI"))
@@ -148,6 +171,17 @@ class HubTUI:
                 "启用" if deployment.get("auth_enabled") else "关闭",
                 deployment.get("token_count", 0),
                 ",".join(deployment.get("tenants") or ["default"]),
+            )
+        )
+        gate = evaluation.get("gate") or {}
+        lines.append(
+            "评测运营  : %s 套件=%s 单价组=%s 门禁成功率>=%s 最大失败=%s"
+            % (
+                "启用" if evaluation.get("enabled", True) else "关闭",
+                Path(str(evaluation.get("benchmark_file") or "-")).name,
+                len(evaluation.get("pricing_keys") or []),
+                gate.get("min_success_rate", 1.0),
+                gate.get("max_failures", 0),
             )
         )
         lines.append("")
@@ -408,6 +442,27 @@ class HubTUI:
                 )
             if cmd == "checkpoints":
                 return self.render_checkpoints()
+            if cmd == "metrics":
+                self._orchestrator()
+                return format_metrics_text(build_metrics(self.runtime))
+            if cmd == "compat":
+                return format_compat_text(build_compat_matrix(self.runtime))
+            if cmd == "trace":
+                if not args:
+                    raise TUIError("用法：trace <task_id>")
+                self._orchestrator().get_task(args[0])
+                records = read_trace(self.runtime.config, args[0], limit=0)
+                return self._ok("结构化追踪记录：") + "\n" + json.dumps(
+                    records, ensure_ascii=False, indent=2
+                )
+            if cmd == "replay":
+                if not args:
+                    raise TUIError("用法：replay <task_id>")
+                result = replay_task(self.runtime, args[0])
+                return (
+                    self._ok("轨迹回放一致：") if result.get("ok")
+                    else self._warn("轨迹回放发现不一致：")
+                ) + "\n" + json.dumps(result, ensure_ascii=False, indent=2)
             if cmd == "rollback":
                 if not args:
                     raise TUIError("用法：rollback <checkpoint_id>")
@@ -426,7 +481,14 @@ class HubTUI:
                     return "\033[2J\033[H"
                 return "\n" * 40
             raise TUIError(f"未知命令：{cmd}（输入 help 查看帮助）")
-        except (TUIError, OrchestrationError, WorkflowError, TriggerError, CheckpointError) as exc:
+        except (
+            TUIError,
+            OrchestrationError,
+            WorkflowError,
+            TriggerError,
+            CheckpointError,
+            EvalError,
+        ) as exc:
             return self._bad(f"错误：{exc}")
         except Exception as exc:  # pragma: no cover - defensive boundary
             return self._bad(f"内部错误：{type(exc).__name__}: {exc}")

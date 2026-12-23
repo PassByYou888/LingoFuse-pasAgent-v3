@@ -12,6 +12,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hub_config import HubConfig, HubConfigError
+from hub_eval import (
+    EvalError,
+    build_compat_matrix,
+    build_metrics,
+    read_trace,
+    replay_task,
+    run_benchmark,
+)
 from hub_policy import PermissionPolicy
 from hub_runtime import HubRuntime
 
@@ -44,8 +52,22 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--run-due", action="store_true", help="运行到期的定时触发器")
     action.add_argument("--emit-event", metavar="EVENT_NAME", help="发送事件触发器")
     action.add_argument("--watch-triggers", action="store_true", help="启动触发器调度循环直到 Ctrl+C")
+    action.add_argument("--metrics", action="store_true", help="输出任务成功率、耗时、令牌与成本报表")
+    action.add_argument("--trace-task", metavar="TASK_ID", help="输出指定任务的结构化追踪记录")
+    action.add_argument("--replay-task", metavar="TASK_ID", help="回放指定任务轨迹并校验一致性")
+    action.add_argument("--compat-matrix", action="store_true", help="输出连接器兼容矩阵")
+    action.add_argument(
+        "--benchmark",
+        nargs="?",
+        const="__default__",
+        metavar="SUITE_JSON",
+        help="运行基准套件（省略路径时使用 evaluation.benchmark_file）并执行回归门禁",
+    )
     action.add_argument("--prompt", help="执行单轮任务")
     action.add_argument("--interactive", action="store_true", help="进入多轮交互模式")
+    parser.add_argument("--benchmark-output", metavar="PATH", help="基准报告输出 JSON 路径")
+    parser.add_argument("--benchmark-baseline", metavar="PATH", help="与历史基准报告对比回归")
+    parser.add_argument("--no-gate", action="store_true", help="运行基准但不以门禁结果决定退出码")
     parser.add_argument("--agent", default="default", help="子智能体名称（--spawn-agent 使用）")
     parser.add_argument("--workflow-input", default="", help="工作流 input 文本")
     parser.add_argument("--event-payload", default="", help="事件 payload（JSON 或纯文本）")
@@ -86,6 +108,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         or args.workflows or args.list_tasks or args.task or args.cancel_task
         or args.resume_task or args.run_workflow is not None or args.spawn_agent is not None
         or args.triggers or args.run_due or args.emit_event or args.watch_triggers
+        or args.metrics or args.trace_task or args.replay_task or args.compat_matrix
+        or args.benchmark is not None
         or args.prompt is not None or args.interactive
     ):
         parser.print_help()
@@ -157,6 +181,77 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ))
                 return False
             return True
+
+        if args.metrics:
+            if not _orchestration_ready():
+                return 1
+            try:
+                report = build_metrics(runtime)
+            except EvalError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.trace_task:
+            if not _orchestration_ready():
+                return 1
+            try:
+                runtime.orchestrator.get_task(args.trace_task)
+            except Exception as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+            records = read_trace(config, args.trace_task, limit=0)
+            payload = {
+                "ok": True,
+                "task_id": args.trace_task,
+                "trace_file": str(config.evaluation_trace_file),
+                "trace_enabled": bool(config.evaluation_enabled),
+                "count": len(records),
+                "records": records,
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.replay_task:
+            if not _orchestration_ready():
+                return 1
+            try:
+                replay = replay_task(runtime, args.replay_task)
+            except EvalError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+            print(json.dumps(replay, ensure_ascii=False, indent=2))
+            return 0 if replay.get("ok") else 1
+
+        if args.compat_matrix:
+            try:
+                matrix = build_compat_matrix(runtime)
+            except EvalError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+            print(json.dumps(matrix, ensure_ascii=False, indent=2))
+            return 0 if matrix.get("ok") else 1
+
+        if args.benchmark is not None:
+            if not _orchestration_ready():
+                return 1
+            suite_path = None if args.benchmark == "__default__" else args.benchmark
+            try:
+                report = run_benchmark(
+                    runtime,
+                    suite_path,
+                    output_path=args.benchmark_output,
+                    baseline_path=args.benchmark_baseline,
+                    apply_gate=not args.no_gate,
+                )
+            except EvalError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            if args.no_gate:
+                return 0
+            return 0 if report.get("gate", {}).get("ok") else 1
 
         if args.workflows:
             if not _orchestration_ready():

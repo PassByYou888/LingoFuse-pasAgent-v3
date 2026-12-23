@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "name": "hub_smoke",
+  "description": "Offline deterministic smoke suite for the pasAgent hub builtin tools. Add agent/workflow cases with status, contains, tool_calls_contains or max_duration_ms assertions when a model endpoint is configured.",
+  "cases": [
+    {
+      "id": "calculate_add",
+      "kind": "tool",
+      "tool": "calculate",
+      "arguments": {
+        "expression": "2+3"
+      },
+      "expect": {
+        "status": "succeeded",
+        "contains": ["\"result\": 5"],
+        "max_duration_ms": 10000
+      }
+    },
+    {
+      "id": "calculate_expression",
+      "kind": "tool",
+      "tool": "calculate",
+      "arguments": {
+        "expression": "(12*3)+4"
+      },
+      "expect": {
+        "status": "succeeded",
+        "contains": ["\"result\": 40"],
+        "max_duration_ms": 10000
+      }
+    }
+  ]
+}

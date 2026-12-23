@@ -22,6 +22,13 @@ try:
     from hub_auth import AuthError, AuthPrincipal, HubAuthManager
     from hub_checkpoint import CheckpointError
     from hub_config import HubConfig, HubConfigError
+    from hub_eval import (
+        EvalError,
+        build_compat_matrix,
+        build_metrics,
+        read_trace,
+        replay_task,
+    )
     from hub_orchestrator import OrchestrationError, WorkflowError
     from hub_runtime import HubRuntime
     from hub_triggers import TriggerError
@@ -29,6 +36,13 @@ except ImportError:  # pragma: no cover - package import fallback
     from .hub_auth import AuthError, AuthPrincipal, HubAuthManager  # type: ignore
     from .hub_checkpoint import CheckpointError  # type: ignore
     from .hub_config import HubConfig, HubConfigError  # type: ignore
+    from .hub_eval import (  # type: ignore
+        EvalError,
+        build_compat_matrix,
+        build_metrics,
+        read_trace,
+        replay_task,
+    )
     from .hub_orchestrator import OrchestrationError, WorkflowError  # type: ignore
     from .hub_runtime import HubRuntime  # type: ignore
     from .hub_triggers import TriggerError  # type: ignore
@@ -140,7 +154,14 @@ class HubServerApp:
             return self._route(method.upper(), raw_path, body, principal)
         except AuthError as exc:
             return exc.status, {"ok": False, "error": str(exc)}
-        except (HubServerError, OrchestrationError, WorkflowError, TriggerError, CheckpointError) as exc:
+        except (
+            HubServerError,
+            OrchestrationError,
+            WorkflowError,
+            TriggerError,
+            CheckpointError,
+            EvalError,
+        ) as exc:
             message = str(exc)
             status = 404 if ("不存在" in message or "未知工作流" in message) else 400
             return status, {"ok": False, "error": message}
@@ -197,6 +218,29 @@ class HubServerApp:
         if method == "GET" and parts == ["subagents"]:
             return 200, {
                 "subagents": orchestrator.list_subagents() if orchestrator is not None else {}
+            }
+        if method == "GET" and parts == ["metrics"]:
+            HubAuthManager.require(principal, "viewer")
+            return 200, build_metrics(runtime)
+        if method == "GET" and parts == ["compat-matrix"]:
+            HubAuthManager.require(principal, "viewer")
+            return 200, build_compat_matrix(runtime)
+        if method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "replay":
+            HubAuthManager.require(principal, "viewer")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            return 200, replay_task(runtime, parts[1])
+        if method == "GET" and len(parts) == 2 and parts[0] == "traces":
+            HubAuthManager.require(principal, "viewer")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            orchestrator.get_task(parts[1])
+            records = read_trace(runtime.config, parts[1], limit=0)
+            return 200, {
+                "ok": True,
+                "task_id": parts[1],
+                "count": len(records),
+                "records": records,
             }
         if method == "GET" and parts == ["tasks"]:
             if orchestrator is None:
