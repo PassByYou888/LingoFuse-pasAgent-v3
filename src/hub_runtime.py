@@ -25,8 +25,9 @@ from hub_execution import build_isolated_env
 from hub_mcp import add_http_mcp_tools, add_stdio_mcp_tools
 from hub_orchestrator import OrchestrationError, Orchestrator
 from hub_policy import PermissionPolicy
+from hub_sessions import ChatSessionManager
 from hub_triggers import TriggerManager
-from local_agent import AgentConfig, LocalAgent
+from local_agent import AgentConfig, AgentSession, LocalAgent
 
 
 class HubRuntime:
@@ -64,7 +65,9 @@ class HubRuntime:
         self.registry = registry if registry is not None else self._build_registry()
         self.orchestrator: Optional[Orchestrator] = None
         self.triggers: Optional[TriggerManager] = None
+        self.chat_sessions: Optional[ChatSessionManager] = None
         if self.config.orchestration_enabled:
+            self.chat_sessions = ChatSessionManager(self.config.chat_sessions_dir)
             self.orchestrator = Orchestrator(
                 self.config.workspace,
                 agent_factory=self.build_child_agent,
@@ -76,6 +79,7 @@ class HubRuntime:
                 workflows=self.config.workflows,
                 max_parallel_tasks=self.config.max_parallel_tasks,
                 max_parallel_nodes=self.config.max_parallel_nodes,
+                chat_sessions=self.chat_sessions,
                 trace_file=(
                     self.config.evaluation_trace_file
                     if self.config.evaluation_enabled
@@ -243,12 +247,18 @@ class HubRuntime:
             self.agent.mcp_info = self.lingofuse_info
         return self.agent
 
-    def build_child_agent(self, agent_name: str = "default") -> LocalAgent:
+    def build_child_agent(
+        self,
+        agent_name: str = "default",
+        *,
+        session: Optional[AgentSession] = None,
+    ) -> LocalAgent:
         """Create an isolated agent instance for an orchestration task.
 
         Sub-agents share the configured model gateway, policy, context and
         checkpoint store, but always get a fresh in-memory session/trace so
         concurrent background tasks cannot interleave conversation state.
+        A persistent chat session may opt in by passing its ``AgentSession``.
         """
         name = (agent_name or "default").strip() or "default"
         if name != "default" and name not in self.config.subagents:
@@ -313,6 +323,7 @@ class HubRuntime:
             child_config,
             client=self.client,
             registry=child_registry,
+            session=session,
             policy=self.policy,
             context=self.context,
         )
@@ -450,6 +461,11 @@ class HubRuntime:
             "checkpoints": {
                 "enabled": self.checkpoints is not None,
                 "count": self.checkpoints.count() if self.checkpoints is not None else 0,
+            },
+            "chat_sessions": {
+                "enabled": self.chat_sessions is not None,
+                "count": self.chat_sessions.count() if self.chat_sessions is not None else 0,
+                "dir": str(self.config.chat_sessions_dir),
             },
             "orchestration": (
                 {

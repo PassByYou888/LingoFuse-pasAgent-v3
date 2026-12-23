@@ -200,6 +200,9 @@ class HubConfig:
         self.trigger_state_file = _resolve_path(
             self.workspace, orchestration.get("trigger_state_file") or ".pasagent/triggers.json"
         )
+        self.chat_sessions_dir = _resolve_path(
+            self.workspace, orchestration.get("sessions_dir") or ".pasagent/sessions"
+        )
         try:
             self.max_parallel_tasks = max(
                 1, int(orchestration.get("max_parallel_tasks", 4))
@@ -262,6 +265,7 @@ class HubConfig:
             "tasks_dir": str(self.tasks_dir),
             "audit_file": str(self.orchestration_audit_file),
             "trigger_state_file": str(self.trigger_state_file),
+            "sessions_dir": str(self.chat_sessions_dir),
             "max_parallel_tasks": self.max_parallel_tasks,
             "max_parallel_nodes": self.max_parallel_nodes,
             "subagents": sorted(self.subagents.keys()),
@@ -709,6 +713,13 @@ class HubConfig:
                 "max_parallel_tasks": self.max_parallel_tasks,
                 "max_parallel_nodes": self.max_parallel_nodes,
                 "audit_enabled": bool(self.orchestration_audit_file),
+                "chat_sessions": True,
+            },
+            chat_sessions={
+                "enabled": self.orchestration_enabled,
+                "persistent": True,
+                "api_prefix": "/api/sessions",
+                "storage": "json",
             },
             deployment={
                 "host": self.deployment_host,

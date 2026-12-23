@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
-HUB_VERSION = "0.9.0"
+HUB_VERSION = "0.10.0"
 RISK_LEVELS = ("read", "write", "execute")
 
 
@@ -48,6 +48,14 @@ class CapabilityManifest:
     orchestration: Dict[str, Any] = field(default_factory=dict)
     deployment: Dict[str, Any] = field(default_factory=dict)
     evaluation: Dict[str, Any] = field(default_factory=dict)
+    chat_sessions: Dict[str, Any] = field(
+        default_factory=lambda: {
+            "enabled": True,
+            "persistent": True,
+            "api_prefix": "/api/sessions",
+            "storage": "json",
+        }
+    )
     mcp_server: Dict[str, Any] = field(
         default_factory=lambda: {
             "enabled": True,

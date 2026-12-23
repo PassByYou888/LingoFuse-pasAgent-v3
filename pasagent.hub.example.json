@@ -54,6 +54,7 @@
     "tasks_dir": ".pasagent/tasks",
     "audit_file": ".pasagent/orchestration.jsonl",
     "trigger_state_file": ".pasagent/triggers.json",
+    "sessions_dir": ".pasagent/sessions",
     "max_parallel_tasks": 4,
     "max_parallel_nodes": 4,
     "subagents": {

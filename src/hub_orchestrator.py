@@ -95,6 +95,8 @@ def _compact_agent_result(data: Dict[str, Any]) -> Dict[str, Any]:
     usage = _normalize_usage(data.get("usage"))
     if usage:
         compact["usage"] = usage
+    if isinstance(data.get("session"), dict):
+        compact["session"] = _sanitize(data["session"])
     return compact
 
 
@@ -420,11 +422,13 @@ class Orchestrator:
         workflows: Optional[Dict[str, Dict[str, Any]]] = None,
         max_parallel_tasks: int = 4,
         max_parallel_nodes: int = 4,
+        chat_sessions: Optional[Any] = None,
     ) -> None:
         self.workspace = Path(workspace).resolve()
         self.agent_factory = agent_factory
         self.registry = tool_registry
         self.policy = policy
+        self.chat_sessions = chat_sessions
         state_root = self.workspace / ".pasagent"
         self.store = TaskStore(
             tasks_dir or (state_root / "tasks"),
@@ -519,6 +523,123 @@ class Orchestrator:
             record,
             lambda cancel: self._run_agent_task(record["id"], prompt, agent_name, cancel),
             wait=wait,
+        )
+
+    def submit_chat(
+        self,
+        session_id: str,
+        prompt: str,
+        agent: str = "default",
+        *,
+        metadata: Optional[Dict[str, Any]] = None,
+        wait: bool = True,
+    ) -> Dict[str, Any]:
+        """Submit one user message to a persistent multi-turn chat session."""
+        if self.chat_sessions is None:
+            raise OrchestrationError("多轮会话未启用")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise OrchestrationError("任务 prompt 不能为空")
+        agent_name = self._validate_agent_name(agent)
+        session = self.chat_sessions.get(session_id)
+        task_meta = dict(metadata or {})
+        task_meta["session_id"] = session["id"]
+        task_meta["session_title"] = session.get("title") or ""
+        task_meta["turn"] = int(session.get("turn_count") or 0) + 1
+        record = self.store.create(
+            kind="chat",
+            name=(session.get("title") or prompt[:60]).strip()[:120],
+            prompt=prompt,
+            agent=agent_name,
+            metadata=task_meta,
+        )
+        task_id = record["id"]
+        return self._start_new_task(
+            record,
+            lambda cancel: self._run_chat_task(
+                task_id, session["id"], prompt, agent_name, cancel
+            ),
+            wait=wait,
+        )
+
+    def _run_chat_task(
+        self,
+        task_id: str,
+        session_id: str,
+        prompt: str,
+        agent_name: str,
+        cancel_event: threading.Event,
+    ) -> None:
+        existing = self.store.get(task_id)
+        attempts = int(existing.get("attempts") or 0) + 1
+        meta = dict(existing.get("metadata") or {})
+        self.store.update(
+            task_id,
+            status="running",
+            started_at=_utc_now(),
+            attempts=attempts,
+            cancel_requested=False,
+            finished_at=None,
+            error="",
+            result=None,
+        )
+        self.store.record_event(
+            task_id,
+            "task_started",
+            {"agent": agent_name, "attempt": attempts, "session_id": session_id},
+        )
+        try:
+            assert self.chat_sessions is not None
+            raw_result = self.chat_sessions.run_turn(
+                session_id,
+                prompt,
+                agent_name,
+                self.agent_factory,
+                cancel_event=cancel_event,
+                task_id=task_id,
+            )
+            data = _compact_agent_result(raw_result)
+        except Exception as exc:
+            cancelled = cancel_event.is_set()
+            status = "cancelled" if cancelled else "failed"
+            error = "任务已取消" if cancelled else f"{type(exc).__name__}: {exc}"
+            self.store.update(
+                task_id,
+                status=status,
+                finished_at=_utc_now(),
+                result=None,
+                error=error,
+            )
+            self.store.record_event(task_id, "task_finished", {"status": status, "error": error})
+            return
+        if cancel_event.is_set():
+            status = "cancelled"
+            error = "任务已取消"
+        elif data.get("ok"):
+            status = "succeeded"
+            error = ""
+        else:
+            status = "failed"
+            error = str(data.get("error") or "智能体执行失败")
+        session_summary = data.get("session")
+        if isinstance(session_summary, dict):
+            meta["session_summary"] = session_summary
+        self.store.update(
+            task_id,
+            status=status,
+            finished_at=_utc_now(),
+            result=data,
+            error=error,
+            metadata=meta,
+        )
+        self.store.record_event(
+            task_id,
+            "task_finished",
+            {
+                "status": status,
+                "steps": data.get("steps", 0),
+                "error": error,
+                "session_id": session_id,
+            },
         )
 
     def _run_agent_task(
@@ -1049,6 +1170,13 @@ class Orchestrator:
             prompt = str(task.get("prompt") or "")
             agent_name = str(task.get("agent") or "default")
             runner = lambda cancel: self._run_agent_task(task_id, prompt, agent_name, cancel)
+        elif kind == "chat":
+            prompt = str(task.get("prompt") or "")
+            agent_name = str(task.get("agent") or "default")
+            session_id = str((task.get("metadata") or {}).get("session_id") or "")
+            runner = lambda cancel: self._run_chat_task(
+                task_id, session_id, prompt, agent_name, cancel
+            )
         elif kind == "workflow":
             meta = dict(task.get("metadata") or {})
             workflow_name = str(meta.get("workflow") or task.get("name") or "")
@@ -1078,6 +1206,12 @@ class Orchestrator:
             "max_parallel_nodes": self.max_parallel_nodes,
             "tasks_dir": str(self.store.directory),
             "audit_file": str(self.store.audit_file),
+            "chat_sessions": self.chat_sessions is not None,
+            "chat_sessions_dir": (
+                str(self.chat_sessions.directory)
+                if self.chat_sessions is not None
+                else ""
+            ),
         }
 
     # -- tools ------------------------------------------------------------
