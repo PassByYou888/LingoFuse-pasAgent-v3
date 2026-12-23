@@ -506,20 +506,44 @@ cd /opt/lingofuse && ./llm_test
 
 ## 10.1 路径 D：Python 本地智能体核心 `local_agent`
 
-如果希望由 Python 自己完成多步推理与工具循环，而不是通过 Pascal 工具桥转发，可直接使用 `src/local_agent.py`。默认连接 `http://127.0.0.1:1234/v1`，不需要启用 LingoFuse 端点：
+如果希望由 Python 自己完成多步推理与工具循环，而不是通过 Pascal 工具桥转发，可直接使用 `src/local_agent.py`。默认 `--provider local` 连接 `http://127.0.0.1:1234/v1`，也支持 `--provider deepseek`、`--provider openai` 与自定义端点，不需要启用 LingoFuse 端点：
 
 ```powershell
 # 纯文本多步工具调用
-python -X utf8 src/local_agent.py --workspace . --prompt "请用 calculate 工具计算 (123*45)+7，然后告诉我结果" --json
+python -X utf8 src/local_agent.py --workspace . --provider local --prompt "请用 calculate 工具计算 (123*45)+7，然后告诉我结果" --json
 
 # 交互式会话与持久化
 python -X utf8 src/local_agent.py --workspace . --session-file sessions/demo.json
 
 # 视觉模型图片输入
-python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "请描述图片内容"
+python -X utf8 src/local_agent.py --workspace . --provider local --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "请描述图片内容"
+
+# 查看 provider 能力与本地模型
+python -X utf8 src/local_agent.py --list-providers
+python -X utf8 src/local_agent.py --provider local --list-models
+
+# 结构化输出
+python -X utf8 src/local_agent.py --provider local --response-format json_object --prompt "用 JSON 返回 {\"answer\": 42}"
 ```
 
-需要复用现有 Pascal 工具时再加 `--enable-mcp`；LingoFuse 服务未启动时会给出警告并继续使用内置 Python 工具。完整参数、Python API 与实测记录见 `src/Agent_Core_Guide.md`。
+默认 `--mcp auto` 会自动检测 LingoFuse/Pascal MCP 工具，未检测到时静默使用内置 Python 工具；`--mcp on`（兼容 `--enable-mcp`）强制尝试并在失败时输出警告，`--mcp off` 关闭。DeepSeek 需配置 `DEEPSEEK_API_KEY`，OpenAI 需配置 `OPENAI_API_KEY`；DeepSeek 官方文本模型不支持图片，会在本地被能力检查明确拦截。完整参数、Python API 与实测记录见 `src/Agent_Core_Guide.md`。
+
+## 10.2 路径 E：pasAgent HTTP 中转站 `relay_server`
+
+需要把本地模型、DeepSeek、OpenAI 收敛为统一入口时，可启动 `src/relay_server.py`。客户端仍使用与本地模型服务一致的 OpenAI 兼容 HTTP 接口，模型名用 `provider/model` 指定上游：
+
+```powershell
+# 仅本地模型
+python -X utf8 src/relay_server.py --provider local --port 19100
+
+# 同时接入本地、DeepSeek 与 OpenAI
+python -X utf8 src/relay_server.py --providers local,deepseek,openai --default-provider local --port 19100
+
+# 检查配置
+python -X utf8 src/relay_server.py --providers local,deepseek,openai --check
+```
+
+支持 `GET /health`、`GET /v1/models`、`GET /v1/capabilities` 与 `POST /v1/chat/completions`，覆盖普通对话、SSE 流式、多模态图片、结构化输出、客户端 tools 透传与服务端 MCP 工具循环。完整说明与实测记录见 `src/Relay_Server_Guide.md`。
 
 ---
 
@@ -536,6 +560,7 @@ python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --p
 | `code_generate_mcp.md` | 代码生成器使用手册 |
 | `Build_Guide.md` | 编译指南 |
 | `src/Agent_Core_Guide.md` | Python 本地智能体核心指南 |
+| `src/Relay_Server_Guide.md` | pasAgent HTTP 中转站与统一模型接入指南 |
 
 ---
 

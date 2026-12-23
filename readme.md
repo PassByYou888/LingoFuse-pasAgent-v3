@@ -500,7 +500,9 @@ flowchart TB
 
 > **LM Studio 本地连接**：`llm_proxy` / `llm_proxy_tool` 的默认后端已统一为 `http://127.0.0.1:1234/v1`；配置生成器支持 `--install-lmstudio`，会把 `lingofuse-backend` 合并进 `~/.lmstudio/mcp.json`（保留其他 MCP 服务并备份）。完整步骤、各组件连接方式与实测说明见 [`src/LMStudio_Connection_Guide.md`](src/LMStudio_Connection_Guide.md)。
 >
-> **Python 本地智能体核心**：`src/local_agent.py` + `src/agent_tools.py` 直接使用 Python 驱动 LM Studio 等 OpenAI 兼容本地后端，支持多步智能体循环、内置工具、多模态图片输入、多轮会话持久化与可选 MCP/Pascal 工具桥；不启用 MCP 时不需要 LingoFuse 原生库。使用说明与实测记录见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)。
+> **Python 本地智能体核心**：`src/local_agent.py` + `src/agent_tools.py` 直接使用 Python 驱动本地 OpenAI 兼容后端，并由 `src/providers.py` 统一接入 `local`、`deepseek`、`openai` 与自定义端点；支持多步智能体循环、内置工具、多模态图片输入、结构化输出、多轮会话持久化与 MCP/Pascal 工具桥。使用说明与实测记录见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)。
+>
+> **pasAgent HTTP 中转站**：`src/relay_server.py` 对客户端保持与本地模型服务一致的 OpenAI 兼容协议，上游可同时接本地模型、DeepSeek、OpenAI 与自定义端点，支持结构化输出、多模态图片、客户端 tools 透传与服务端 MCP 工具循环；说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)。
 
 ---
 
@@ -563,7 +565,9 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 
 **[`llm_service`](src/llm_service.py)**：🟢 **本地推理服务**（可封装成小工具）；断网 / 验证模型 / 深度嵌入的你。
 
-**[`local_agent`](src/local_agent.py)**：🧠 **Python 本地智能体核心**（多步工具循环、多模态图片、会话持久化、可选 MCP 桥）；把本地大模型当作中枢智能体应用核心的你（使用说明见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)）。
+**[`local_agent`](src/local_agent.py)**：🧠 **Python 本地智能体核心**（统一 provider、多步工具循环、多模态图片、结构化输出、会话持久化、MCP 工具桥）；把本地大模型当作中枢智能体应用核心的你（使用说明见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)）。
+
+**[`relay_server`](src/relay_server.py)**：🔀 **pasAgent HTTP 中转站**（对客户端统一协议，可接本地模型、DeepSeek、OpenAI，支持结构化输出、多模态与 MCP 工具循环）；需要统一模型中转与多 provider 路由的你（使用说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)）。
 
 ### 开发工具
 
@@ -669,7 +673,9 @@ flowchart TB
 
 **[src/QUICK_START_LLM_STACK.md](src/QUICK_START_LLM_STACK.md)**：**LLM 栈快速上手**。
 
-**[src/Agent_Core_Guide.md](src/Agent_Core_Guide.md)**：🧠 **Python 本地智能体核心指南**（多步工具调用、多模态图片输入、会话持久化、MCP 可选桥接与实测记录）。
+**[src/Agent_Core_Guide.md](src/Agent_Core_Guide.md)**：🧠 **Python 本地智能体核心指南**（统一 provider、DeepSeek/OpenAI 接入、多步工具调用、多模态图片输入、结构化输出、会话持久化与 MCP 工具桥）。
+
+**[src/Relay_Server_Guide.md](src/Relay_Server_Guide.md)**：🔀 **pasAgent HTTP 中转站指南**（统一协议、多 provider 路由、能力查询、结构化输出兼容、多模态、客户端 tools 与服务端 MCP 工具循环）。
 
 **[src/pascal_agent_api_ref_json.md](src/pascal_agent_api_ref_json.md)**：`agent_main` / `register_agent` JSON 结构详解。
 

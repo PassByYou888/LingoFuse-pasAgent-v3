@@ -1,6 +1,6 @@
 # pasAgent Python 本地智能体核心（local_agent）
 
-本页说明 pasAgent v3 新增的 Python 本地智能体核心：`src/local_agent.py` 与 `src/agent_tools.py`。它把本地大语言模型从“单轮输入输出”升级为真正的多步智能体运行时，默认直接对接 LM Studio 等 OpenAI 兼容本地后端，同时支持多模态图片输入、多轮会话、工具调用与可选 MCP/Pascal 工具桥。
+本页说明 pasAgent v3 新增的 Python 本地智能体核心：`src/local_agent.py`、`src/agent_tools.py` 与统一模型接入层 `src/providers.py`。它把本地大语言模型从“单轮输入输出”升级为真正的多步智能体运行时，默认直接对接 LM Studio 等 OpenAI 兼容本地后端，同时支持 DeepSeek、OpenAI、自定义兼容端点，支持多模态图片输入、多轮会话、工具调用、MCP/Pascal 工具桥与结构化输出。HTTP 中转站见 `src/Relay_Server_Guide.md`。
 
 ## 1. 定位与设计目标
 
@@ -57,12 +57,33 @@ python -X utf8 src/local_agent.py --workspace . --model qwen3-4b-instruct-2507
 
 ## 4. 模型与角色配置
 
-不传 `--model` 时，智能体会调用 `GET /v1/models`，自动跳过名称包含 `embed`、`rerank`、`whisper`、`asr` 的模型，选择第一个可用对话模型。也可以通过环境变量配置默认值：
+不传 `--model` 时，智能体会调用 `GET /v1/models`，自动跳过名称包含 `embed`、`rerank`、`whisper`、`asr` 的模型，选择第一个可用对话模型。
 
+`--provider` 用于选择模型服务 preset，默认 `local`：
+
+- `--provider local`：本地 OpenAI 兼容服务，默认地址 `http://127.0.0.1:1234/v1`；别名 `lmstudio`、`ollama`、`vllm`。
+- `--provider deepseek`：DeepSeek 官方 API，默认地址 `https://api.deepseek.com/v1`，默认模型 `deepseek-chat`，读取 `DEEPSEEK_API_KEY`；别名 `ds`。
+- `--provider openai`：OpenAI 官方 API，默认地址 `https://api.openai.com/v1`，默认模型 `gpt-4o-mini`，读取 `OPENAI_API_KEY`。
+- `--provider custom`：自定义兼容端点，需要 `--backend-url` 或 `PASAGENT_BACKEND_URL`。
+
+`--backend-url`、`--api-key`、`--model` 仍然可以覆盖 preset 的默认值。查看所有 preset 与当前配置状态（不显示密钥内容）：
+
+```powershell
+python -X utf8 src/local_agent.py --list-providers
+python -X utf8 src/local_agent.py --provider deepseek --list-providers
+```
+
+常用环境变量：
+
+- `PASAGENT_PROVIDER`：默认 provider，默认 `local`。
 - `PASAGENT_BACKEND_URL`：本地后端地址，默认 `http://127.0.0.1:1234/v1`。
-- `PASAGENT_MODEL`：默认模型标识。
+- `PASAGENT_MODEL`：默认模型标识（本地 provider）。
 - `PASAGENT_API_KEY`：本地后端占位密钥，默认 `lm-studio`。
+- `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL`：DeepSeek 配置。
+- `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`：OpenAI 配置。
 - `PASAGENT_PROFILE`：默认角色。
+
+能力判断：`local` 与 `custom` 按模型名和 `/models` 元数据判断视觉能力，无法判断时默认允许尝试；`deepseek` 预设为文本模型、不支持图片，发图会在本地被能力检查拦截；可用 `--vision` 或 `--no-vision` 显式覆盖。交互会话中 `/capabilities` 查看当前判断结果。
 
 内置角色通过 `--profile` 选择：
 
@@ -96,17 +117,23 @@ python -X utf8 src/local_agent.py --workspace . --model qwen3-4b-instruct-2507
 - 每轮默认最多 8 个推理步骤、30 次工具调用、单次工具结果最多 12000 字符，可分别用 `--max-steps`、`--max-tool-calls`、`--max-tool-result-chars` 调整。
 - 工具参数解析失败会作为失败结果回填模型，不会让进程崩溃；达到最大步骤且模型仍要调用工具时，会如实返回错误并补齐未执行的工具结果消息。
 
-## 6. 可选 MCP/Pascal 工具桥
+## 6. MCP/Pascal 工具桥
 
-如果已有 LingoFuse 后端与 Pascal 工具提供者，可以在启动时加 `--enable-mcp`：
+如果已有 LingoFuse 后端与 Pascal 工具提供者，可以挂载 MCP 工具。默认是 `--mcp auto`：检测到可用 MCP 工具提供者就接入，未检测到则静默使用内置工具：
 
 ```powershell
-python -X utf8 src/local_agent.py --workspace . --enable-mcp --list-tools
+python -X utf8 src/local_agent.py --workspace . --list-tools
 ```
 
-默认参数是 `--mcp-endpoint ipc:agent`、`--mcp-timeout-ms 5000`、`--mcp-reg-agent-app local_agent`；也可以显式传工具提供者应用名和 API 名。导入 `language_middleware` 是懒加载的，只有启用 `--enable-mcp` 才会加载原生库。
+强制尝试并在失败时输出警告：
 
-当 LingoFuse 服务未启动时，连接失败不会阻断内置工具：标准错误会给出警告，标准输出仍然只包含内置工具清单或 JSON 结果。LingoFuse 原生库会直接向标准输出写日志，本核心在加载、调用和关闭阶段都做了标准输出隔离，保证 `--json` 输出可解析。
+```powershell
+python -X utf8 src/local_agent.py --workspace . --mcp on --list-tools
+```
+
+`--enable-mcp` 等价于 `--mcp on`，保留兼容；`--no-mcp` 或 `--mcp off` 关闭 MCP。默认参数是 `--mcp-endpoint ipc:agent`、`--mcp-timeout-ms 5000`、`--mcp-reg-agent-app local_agent`；也可以显式传工具提供者应用名和 API 名。`auto` 模式下连接超时最多 1500 毫秒，避免离线时拖慢启动。
+
+当 LingoFuse 服务未启动时，连接失败不会阻断内置工具：标准错误会给出警告（`--mcp on` 时），标准输出仍然只包含内置工具清单或 JSON 结果。LingoFuse 原生库会直接向标准输出写日志，本核心在加载、调用和关闭阶段都做了标准输出隔离，保证 `--json` 输出可解析。
 
 ## 7. 多模态图片输入
 
@@ -192,26 +219,67 @@ result = agent.run_turn("这张图里写了什么？", image_paths=["screenshot.
 - 会话持久化：同一 `--session-file` 连续两轮，第一轮记住“青龙-42”，第二轮正确回答“青龙-42”。
 - 视觉模型 `qwen3-vl-4b-instruct`：对测试图片正确读出英文 `PASAGENT 2026` 并描述右侧红色圆形。
 - 视觉加工具：读取图片中的数字 `2026`，再调用 `calculate` 计算 `2026 * 2`，得到 `4052`。
-- MCP 离线回退：启用 `--enable-mcp` 但 LingoFuse 后端未启动时，标准错误给出警告，`--list-tools` 的标准输出仍是可解析 JSON，列出 6 个内置工具。
-- 单元测试：`python -X utf8 -m unittest discover -s tests -v` 共 6 项全部通过，覆盖工具、路径越界、图片构造、多步工具循环、会话保存与 SSE 工具参数聚合。
+- 统一 provider 后的真实回归：`--provider local --model qwen3-vl-4b-instruct --mcp off` 完成文本工具调用得到 `5542`；图片加工具识别 `PASAGENT 2026` 并得到 `4052`。
+- 结构化输出：`--provider local --response-format json_object` 返回 `{"answer": 42}`，结果中 `structured_ok=true`。LM Studio 不接受裸 `json_object`，统一层已自动包装为宽松 `json_schema`。
+- MCP 离线回退：LingoFuse 后端未启动时，`--mcp auto` 静默回退到内置工具，`--mcp on` 在标准错误给出警告，标准输出仍是可解析 JSON。
+- 单元测试：`python -X utf8 -m unittest discover -s tests -v` 共 16 项全部通过，覆盖原有 6 项智能体测试，以及 provider 解析、DeepSeek 能力与结构化降级、本地模型路由、多模态能力拦截、MCP 工具循环、HTTP 健康检查、模型列表与流式输出。
+- DeepSeek 与 OpenAI：当前测试环境未配置真实云端密钥，路由、鉴权解析、DeepSeek `json_schema` 降级与 MCP 工具循环通过协议级模拟上游验证；真实云端调用需配置 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 后复测。
 
-## 11. 常见问题
+## 11. 统一 Provider 与结构化输出
+
+`src/providers.py` 统一管理 provider preset、环境变量、能力判断、模型路由与结构化输出兼容：
+
+- `--provider local|deepseek|openai|custom` 选择服务；默认 `local`。
+- `--list-providers` 查看所有 preset、默认地址、默认模型、密钥环境变量与能力摘要，不显示密钥内容。
+- `--list-models` 查询当前 provider 后端模型，并给出探测模型的能力判断。
+- `--vision` / `--no-vision` 覆盖视觉能力判断；`--mcp auto|on|off` 控制 MCP 工具桥。
+- `--response-format json_object`、内联 JSON 或 `@文件` 控制结构化输出。
+- `ERROR`：`--provider deepseek` 未配置 `DEEPSEEK_API_KEY` 时会在启动阶段直接报配置错误，不会构造网络请求。
+
+结构化输出兼容规则：
+
+- DeepSeek：`json_schema` 自动降级为 `json_object`，原始 schema 作为系统指令注入；`text` 视为不启用结构化输出。
+- 本地 provider：`json_object` 自动包装为宽松 `json_schema`，兼容 LM Studio；已有 `json_schema` 原样发送。
+- OpenAI 与自定义 provider：保持请求的 `response_format` 原样发送。
+- 最终回答不是合法 JSON 时，`local_agent` 返回 `ok=false`、`structured_ok=false` 与明确错误，不会把坏结果当作成功。
+
+## 12. pasAgent 中转站
+
+`src/relay_server.py` 是面向客户端的 HTTP 中转站，客户端使用与本地模型服务一致的 OpenAI 兼容协议，上游可以接 `local`、`deepseek`、`openai`、`custom`：
+
+```powershell
+# 单本地 provider
+python -X utf8 src/relay_server.py --provider local --port 19100
+
+# 同时接本地、DeepSeek、OpenAI
+python -X utf8 src/relay_server.py --providers local,deepseek,openai --default-provider local --port 19100
+```
+
+- 模型路由：`provider/model` 或 `provider:model`；不带已知前缀时走默认 provider。
+- 接口：`GET /health`、`GET /v1/models`、`GET /v1/capabilities`、`POST /v1/chat/completions`。
+- 支持普通 JSON、SSE 流式、多模态图片、结构化输出、客户端 tools 透传、服务端 MCP 工具注入与多轮工具循环。
+- 请求带 `response_format` 时默认不注入 MCP 工具；显式传 `"pasagent_mcp": true` 可同时启用结构化输出与 MCP。
+- 详细接口、请求字段、实测记录与边界见 `src/Relay_Server_Guide.md`。
+
+## 13. 常见问题
 
 模型连不上：先运行 `python -X utf8 src/local_agent.py --list-models`，确认 LM Studio Local Server 已启动并且端口是 1234；也可以用 `curl.exe http://127.0.0.1:1234/v1/models` 检查。
 
 模型不调用工具：确认加载的模型支持 Function Calling，并且没有传 `--no-tools`；也可以先用 `--max-steps 4 --trace-file` 观察模型是否给出工具调用。
 
-图片没有被理解：确认已加载视觉模型，并且 `lms ls --json` 中该模型 `vision` 为 `true`；同时使用 `--profile vision` 与 `--image`。
+图片没有被理解：确认已加载视觉模型，并且 `lms ls --json` 中该模型 `vision` 为 `true`；同时使用 `--profile vision` 与 `--image`。如果路由到 `deepseek` 文本模型，会在本地收到 `vision_unsupported`。
+
+结构化输出失败：本地 provider 的裸 `json_object` 已自动转成 `json_schema`；自定义端点请直接传 `json_schema`。确认模型本身支持 JSON 输出，必要时用 `--no-strict-structured` 放宽校验。
 
 中文输出乱码：Python 启动建议加 `-X utf8`，本机实测命令均使用该参数。
 
 工作区报错：确认 `--workspace` 指向存在的目录；文件工具不会接受工作区之外的路径。
 
-MCP 连接失败：未启动 LingoFuse 服务时会自动回退到内置工具；需要 Pascal 工具时，先启动 `pascal_agent_service` 与工具提供者，再带 `--enable-mcp` 启动。
+MCP 连接失败：`--mcp auto` 会自动回退到内置工具；需要 Pascal 工具时，先启动 `pascal_agent_service` 与工具提供者，再用 `--mcp on` 或 `--enable-mcp` 启动。
 
-## 12. 后续扩展方向
+## 14. 后续扩展方向
 
 - 在 `agent_tools.py` 中继续增加业务工具，或把现有 Pascal API 通过 MCP 挂载进来。
-- 在应用层基于 `LocalAgent.run_turn` 与 `on_event` 封装 HTTP 服务、桌面界面或工作流编排。
+- 在应用层基于 `LocalAgent.run_turn` 与 `on_event` 封装桌面界面或工作流编排；桌面界面必须使用 Delphi/Lazarus 官方设计器与代码结合，不得纯代码拼 UI。
 - 扩展 `PROFILES` 或通过 `AgentConfig(system_prompt=...)` 定制行业角色。
 - 基于 `--session-file` 与 `--trace-file` 做会话管理、审计和评测集回归。

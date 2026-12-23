@@ -110,15 +110,23 @@ python -X utf8 src/asr_polish.py `
 
 ## 9. Python 本地智能体核心 `local_agent`
 
-除了通过 LingoFuse 端点转发，pasAgent v3 还提供纯 Python 的本地智能体核心 `src/local_agent.py`。它直接调用 LM Studio 的 OpenAI 兼容接口，由 Python 执行多步工具循环，支持内置文件、搜索、计算、时间工具，支持 `--image` 多模态图片输入，支持 `--session-file` 多轮会话持久化，并可通过 `--enable-mcp` 按需挂载 LingoFuse/Pascal 工具。
+除了通过 LingoFuse 端点转发，pasAgent v3 还提供纯 Python 的本地智能体核心 `src/local_agent.py`。它通过 `src/providers.py` 统一接入模型服务，默认连接 LM Studio 的 OpenAI 兼容接口，也支持 `--provider deepseek`、`--provider openai` 与自定义端点；由 Python 执行多步工具循环，支持内置文件、搜索、计算、时间工具，支持 `--image` 多模态图片输入，支持 `--session-file` 多轮会话持久化、`--response-format` 结构化输出，以及 `--mcp auto|on|off` 控制 LingoFuse/Pascal 工具桥。
 
 ```powershell
 # 文本模型：多步工具调用
-python -X utf8 src/local_agent.py --workspace . --prompt "请用 calculate 工具计算 (123*45)+7" --json
+python -X utf8 src/local_agent.py --workspace . --provider local --prompt "请用 calculate 工具计算 (123*45)+7" --json
+
+# 查看本地模型与能力判断
+python -X utf8 src/local_agent.py --provider local --list-providers
+python -X utf8 src/local_agent.py --provider local --list-models
 
 # 视觉模型：把主权重与 mmproj 放在 LM Studio 同一模型目录后加载
 lms load qwen3-vl-4b-instruct -y --gpu max -c 8192
-python -X utf8 src/local_agent.py --workspace . --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "描述这张图片"
+python -X utf8 src/local_agent.py --workspace . --provider local --model qwen3-vl-4b-instruct --profile vision --image screenshot.png --prompt "描述这张图片"
+
+# 结构化输出与 DeepSeek 路由
+python -X utf8 src/local_agent.py --provider local --response-format json_object --prompt "用 JSON 返回 {\"answer\": 42}"
+python -X utf8 src/local_agent.py --provider deepseek --prompt "用三句话介绍 pasAgent v3"
 ```
 
-不启用 `--enable-mcp` 时不需要 LingoFuse 原生库；启用后若后端未启动，会在标准错误给出警告并继续使用内置工具，标准输出保持干净 JSON。完整说明、参数与实测记录见 `src/Agent_Core_Guide.md`。
+默认 `--mcp auto` 会在 LingoFuse 工具可用时自动接入，未检测到时静默使用内置工具；`--mcp on`（兼容 `--enable-mcp`）会强制尝试并在失败时向标准错误给出警告，标准输出保持干净 JSON。DeepSeek 未配置 `DEEPSEEK_API_KEY` 时会在启动阶段明确报错。完整说明、参数与实测记录见 `src/Agent_Core_Guide.md`；HTTP 中转站与多 provider 配置见 `src/Relay_Server_Guide.md`。
