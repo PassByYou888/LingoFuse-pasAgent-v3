@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
-HUB_VERSION = "0.10.0"
+HUB_VERSION = "0.11.0"
 RISK_LEVELS = ("read", "write", "execute")
 
 
@@ -54,6 +54,8 @@ class CapabilityManifest:
             "persistent": True,
             "api_prefix": "/api/sessions",
             "storage": "json",
+            "streaming": "sse",
+            "events_path": "/api/tasks/{task_id}/events",
         }
     )
     mcp_server: Dict[str, Any] = field(
@@ -69,6 +71,9 @@ class CapabilityManifest:
             ],
             "policy_enforced": True,
             "tool_source": "HubRuntime.registry",
+            "resources": True,
+            "resource_templates": True,
+            "prompts": True,
         }
     )
     interfaces: List[str] = field(
@@ -78,6 +83,7 @@ class CapabilityManifest:
             "openai-compatible",
             "mcp-server",
             "http-api",
+            "sse-events",
             "tui",
         ]
     )

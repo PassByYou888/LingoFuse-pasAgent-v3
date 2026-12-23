@@ -720,6 +720,8 @@ class HubConfig:
                 "persistent": True,
                 "api_prefix": "/api/sessions",
                 "storage": "json",
+                "streaming": "sse",
+                "events_path": "/api/tasks/{task_id}/events",
             },
             deployment={
                 "host": self.deployment_host,
@@ -745,6 +747,9 @@ class HubConfig:
                 "http_auth_enabled": self.deployment_auth_enabled,
                 "policy_enforced": True,
                 "tool_source": "HubRuntime.registry",
+                "resources": True,
+                "resource_templates": True,
+                "prompts": True,
             },
         )
         return manifest.to_dict()
