@@ -721,6 +721,20 @@ class HubConfig:
                 "tenants": sorted(self.deployment_tenants.keys()),
             },
             evaluation=dict(self.evaluation),
+            mcp_server={
+                "enabled": True,
+                "transports": ["stdio", "http"],
+                "http_path": "/mcp",
+                "protocol_version": "2025-06-18",
+                "supported_protocol_versions": [
+                    "2025-06-18",
+                    "2025-03-26",
+                    "2024-11-05",
+                ],
+                "http_auth_enabled": self.deployment_auth_enabled,
+                "policy_enforced": True,
+                "tool_source": "HubRuntime.registry",
+            },
         )
         return manifest.to_dict()
 

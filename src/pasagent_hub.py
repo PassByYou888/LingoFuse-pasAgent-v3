@@ -57,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--replay-task", metavar="TASK_ID", help="回放指定任务轨迹并校验一致性")
     action.add_argument("--compat-matrix", action="store_true", help="输出连接器兼容矩阵")
     action.add_argument(
+        "--mcp-server",
+        action="store_true",
+        help="以 MCP stdio 服务端运行，向外部智能体暴露中枢工具",
+    )
+    action.add_argument(
         "--benchmark",
         nargs="?",
         const="__default__",
@@ -110,6 +115,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         or args.triggers or args.run_due or args.emit_event or args.watch_triggers
         or args.metrics or args.trace_task or args.replay_task or args.compat_matrix
         or args.benchmark is not None
+        or args.mcp_server
         or args.prompt is not None or args.interactive
     ):
         parser.print_help()
@@ -159,6 +165,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     callback = _terminal_approval if args.ask_approval else None
     runtime = HubRuntime(config, approval_callback=callback)
     try:
+        if args.mcp_server:
+            from hub_mcp_server import serve_stdio
+
+            return serve_stdio(runtime)
+
         if args.list_tools:
             payload = {
                 "manifest": runtime.manifest(),

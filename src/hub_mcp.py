@@ -342,6 +342,8 @@ class HttpMCPClient:
                 detail = exc.read().decode("utf-8", "replace")[:600]
             except Exception:
                 detail = ""
+            finally:
+                exc.close()
             raise MCPHttpError(
                 f"MCP HTTP 错误 {exc.code}: {exc.reason}"
                 + (f"：{detail}" if detail else "")

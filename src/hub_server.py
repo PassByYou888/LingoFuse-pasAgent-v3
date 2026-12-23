@@ -30,6 +30,7 @@ try:
         replay_task,
     )
     from hub_orchestrator import OrchestrationError, WorkflowError
+    from hub_mcp_server import HubMCPHandler
     from hub_runtime import HubRuntime
     from hub_triggers import TriggerError
 except ImportError:  # pragma: no cover - package import fallback
@@ -44,6 +45,7 @@ except ImportError:  # pragma: no cover - package import fallback
         replay_task,
     )
     from .hub_orchestrator import OrchestrationError, WorkflowError  # type: ignore
+    from .hub_mcp_server import HubMCPHandler  # type: ignore
     from .hub_runtime import HubRuntime  # type: ignore
     from .hub_triggers import TriggerError  # type: ignore
 
@@ -167,6 +169,61 @@ class HubServerApp:
             return status, {"ok": False, "error": message}
         except Exception as exc:  # pragma: no cover - defensive boundary
             return 500, {"ok": False, "error": f"服务内部错误：{type(exc).__name__}: {exc}"}
+
+    def dispatch_mcp(
+        self,
+        body: Any,
+        token: Optional[str] = None,
+    ) -> Tuple[int, Optional[Dict[str, Any]]]:
+        """Dispatch one MCP JSON-RPC message over the HTTP transport."""
+        request_id = body.get("id") if isinstance(body, dict) else None
+
+        def mcp_error(code: int, message: str) -> Tuple[int, Optional[Dict[str, Any]]]:
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": code, "message": message},
+            }
+
+        try:
+            principal = self.auth.authenticate(token)
+        except AuthError as exc:
+            status_code = 401 if exc.status == 401 else exc.status
+            return status_code, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32001, "message": str(exc)},
+            }
+        runtime = self.runtimes.get(principal.tenant)
+        if runtime is None:
+            return 403, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32001, "message": f"租户不存在：{principal.tenant}"},
+            }
+        method = body.get("method") if isinstance(body, dict) else None
+        is_notification = (
+            isinstance(body, dict)
+            and ("id" not in body or body.get("id") is None)
+        )
+        if isinstance(method, str) and method.startswith("notifications/"):
+            return 202, None
+        required_role = "operator" if method == "tools/call" else "viewer"
+        try:
+            self.auth.require(principal, required_role)
+        except AuthError as exc:
+            if is_notification:
+                return 202, None
+            return 403, {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32001, "message": str(exc)},
+            }
+        handler = HubMCPHandler(runtime)
+        response = handler.handle(body)
+        if response is None:
+            return 202, None
+        return 200, response
 
     def _route(
         self,
@@ -382,7 +439,7 @@ class HubHTTPServer(ThreadingHTTPServer):
 
 
 class HubRequestHandler(BaseHTTPRequestHandler):
-    server_version = "pasAgentHub/0.7"
+    server_version = "pasAgentHub/0.9"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -489,7 +546,16 @@ class HubRequestHandler(BaseHTTPRequestHandler):
         if method == "GET" and path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
             return
-        if not path.startswith("/api/"):
+        is_mcp = path.rstrip("/") == "/mcp"
+        if is_mcp and method != "POST":
+            self._send_bytes(
+                405,
+                '{"ok": false, "error": "MCP 端点仅支持 POST"}'.encode("utf-8"),
+                "application/json; charset=utf-8",
+                {"Allow": "POST", "Cache-Control": "no-store"},
+            )
+            return
+        if not is_mcp and not path.startswith("/api/"):
             self._send_json(404, {"ok": False, "error": "路径不存在"})
             return
         body: Any = None
@@ -502,10 +568,32 @@ class HubRequestHandler(BaseHTTPRequestHandler):
                 try:
                     body = json.loads(raw_body.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError):
-                    self._send_json(400, {"ok": False, "error": "请求体不是合法 JSON"})
+                    if is_mcp:
+                        self._send_json(
+                            400,
+                            {
+                                "jsonrpc": "2.0",
+                                "id": None,
+                                "error": {"code": -32700, "message": "Parse error"},
+                            },
+                        )
+                    else:
+                        self._send_json(400, {"ok": False, "error": "请求体不是合法 JSON"})
                     return
             else:
                 body = {}
+        if is_mcp:
+            status, payload = app.dispatch_mcp(body, self._bearer_token())
+            if payload is None:
+                self._send_bytes(
+                    status,
+                    b"",
+                    "application/json; charset=utf-8",
+                    {"Cache-Control": "no-store"},
+                )
+            else:
+                self._send_json(status, payload)
+            return
         status, payload = app.dispatch_api(method, self.path, body, self._bearer_token())
         self._send_json(status, payload)
 
