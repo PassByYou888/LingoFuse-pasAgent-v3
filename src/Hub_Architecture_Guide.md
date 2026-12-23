@@ -11,7 +11,7 @@
 - HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
 - LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
 
-当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计；第三阶段补齐安全与可靠执行；第四阶段补齐任务编排、子智能体、工作流与触发器）：
+当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计；第三阶段补齐安全与可靠执行；第四阶段补齐任务编排、子智能体、工作流与触发器；第五阶段补齐 TUI、Web 控制台、HTTP API 服务、令牌角色与租户隔离）：
 
 
 - 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
@@ -63,16 +63,20 @@
 
 第四阶段，任务编排与多智能体，已完成。已交付：持久化任务记录与 JSONL 审计（`TaskStore`）、后台任务与等待/取消/恢复、命名子智能体工厂与工具子集限制、工作流 DAG（依赖拓扑、就绪节点并行、`{{input}}`/`{{nodes.<id>.answer}}`/`{{nodes.<id>.result}}` 模板、失败/取消后跳过已成功节点的恢复）、`LocalAgent` 并行只读工具调用与协作式取消，以及 interval / once / event 三类触发器与可启停调度器（`TriggerManager`）。编排状态落在工作区 `.pasagent/` 下的任务 JSON、审计 JSONL 和触发器状态 JSON 中。
 
-第五阶段，多端交互与部署。增加 TUI、Web 控制台和桌面外壳；桌面外壳如使用 Delphi 或 Lazarus，必须使用自带 UI 设计器并提交成对的设计文件与源码。随后增加多用户、租户隔离、任务队列和鉴权。
+第五阶段，多端交互与部署，已完成。已交付：进程内终端控制台 `src/hub_tui.py`；仅依赖 Python 标准库的本地 Web 控制台与 HTTP API 服务 `src/hub_server.py` 及 `src/console_assets/` 静态资源；`deployment` 配置段的监听地址、端口、令牌与租户映射；`hub_auth.py` 的 Bearer 令牌鉴权与 `viewer < operator < admin` 角色层级；按令牌租户映射隔离 `HubRuntime` 与任务存储。桌面外壳尚未纳入本轮实现；如后续采用 Delphi 或 Lazarus，必须使用官方 UI 设计器并提交成对的设计文件与源码。
 
 第六阶段，评测与运营。补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。没有评测数据的优化不进入默认路径。
 
-## 五、第一至第四阶段已落地模块
+## 五、第一至第五阶段已落地模块
 
-- `src/hub_contracts.py`：连接器描述与能力清单契约，版本 `0.6.0`，能力清单新增 `orchestration` 摘要段。
+- `src/hub_contracts.py`：连接器描述与能力清单契约，版本 `0.7.0`，能力清单含 `orchestration` 与 `deployment` 摘要段。
+- `src/hub_auth.py`：部署令牌鉴权 `HubAuthManager`、主体 `AuthPrincipal`、`viewer < operator < admin` 角色层级与 401/403 状态提示；令牌通过 `SecretResolver` 支持 `env:`/`file:` 引用。
+- `src/hub_server.py`：仅用标准库的 `HubServerApp`、多线程 HTTP 服务器与 JSON API；提供 `/api/whoami`、`/api/health`、`/api/manifest`、`/api/tools`、`/api/workflows`、`/api/subagents`、`/api/tasks`（列表、详情、创建、取消、恢复）、`/api/chat`、工作流运行、触发器与事件、检查点查询与回滚、配置热重载；另提供公开 `/healthz` 与静态控制台资源。`--no-auth` 仅允许绑定回环地址；非回环部署必须启用鉴权。
+- `src/console_assets/`：`index.html`、`styles.css`、`app.js`、`favicon.svg`，实现登录、总览、对话、任务列表与详情、工作流运行、触发器事件、系统信息、检查点回滚和配置重载；脚本与样式外链，满足服务端下发的 CSP（禁止内联脚本和样式）。
+- `src/hub_tui.py`：进程内终端控制台，支持总览、`chat`、`submit`、`tasks`、`task`、`cancel`、`resume`、`workflows`、`workflow`、`triggers`、`run-due`、`event`、`checkpoints`、`rollback`、`reload`，并提供 `--once`、`--command`、`--no-color` 自动化入口。
 - `src/hub_orchestrator.py`：任务持久化与审计 `TaskStore`、任务并发与取消恢复 `Orchestrator`、子智能体调度、工作流 DAG 校验与执行、模板渲染，以及 `spawn_subagent`、`run_workflow`、`list_orchestration_tasks`、`get_orchestration_task`、`cancel_orchestration_task`、`resume_orchestration_task`、`list_subagents`、`list_workflows` 工具。
 - `src/hub_triggers.py`：interval / once / event 触发器校验、持久化状态、`run_due`、`emit_event`、后台调度器与 `list_hub_triggers`、`emit_hub_event`、`run_due_triggers` 工具。
-- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略与密钥引用声明。
+- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略、密钥引用声明、第四阶段 `orchestration` 段与第五阶段 `deployment` 段（`host`、`port`、`auth`、`tokens`、`tenants`）；启用鉴权但无启用令牌、非回环未启用鉴权与回环外网络暴露会在 `check()` 中给出 warning 或 issue。
 - `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截、命令白名单、工作区外写入二次确认、细粒度审批规则和 JSONL 审计。
 - `src/hub_secrets.py`：`env:NAME` 与 `file:path` 密钥引用解析，清单只输出引用标签不输出明文。
 - `src/hub_checkpoint.py`：工具写入前的文件检查点、失败自动恢复、显式回滚与历史清理。
@@ -90,6 +94,7 @@
 - `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
 - `tests/test_hub_security.py`：工作区外写入、命令白名单、细粒度审批、密钥引用、检查点回滚和隔离执行测试。
 - `tests/test_local_agent.py`：新增并行只读工具调用与取消事件测试。
+- `tests/test_hub_ui_deploy.py`：令牌解析与角色鉴权、`deployment` 配置校验、HTTP API 读写路径与角色边界、静态控制台资源与安全响应头、`--no-auth` 回环限制与非回环启动保护、多租户运行时与任务存储隔离、TUI 命令与 CLI 入口测试。
 - `tests/test_relay_gateway.py`：重试、fallback、限流、流式首包前容错、工具副作用保护、令牌统计与 CLI 配置测试。
 
 ## 六、配置与使用示例
@@ -128,6 +133,19 @@
       "auto_restore_on_failure": true
     },
     "secrets": {"allow_env": true, "allow_file": true}
+  },
+  "deployment": {
+    "host": "127.0.0.1",
+    "port": 19200,
+    "auth": {
+      "enabled": true,
+      "tokens": [
+        {"token": "env:PASAGENT_HUB_ADMIN_TOKEN", "user": "admin", "role": "admin", "tenant": "default"},
+        {"token": "env:PASAGENT_HUB_OPERATOR_TOKEN", "user": "operator", "role": "operator", "tenant": "default"},
+        {"token": "env:PASAGENT_HUB_VIEWER_TOKEN", "user": "viewer", "role": "viewer", "tenant": "default"}
+      ]
+    },
+    "tenants": {}
   },
   "sources": {
     "builtin": {"enabled": true, "allow_write": true},
@@ -178,6 +196,12 @@ python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --triggers
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --run-due
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --emit-event task.failed --event-payload "{\"task\":\"demo\"}"
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --watch-triggers
+python -X utf8 src\hub_tui.py --config pasagent.hub.json --once
+python -X utf8 src\hub_tui.py --config pasagent.hub.json
+python -X utf8 src\hub_tui.py --config pasagent.hub.json --command "tasks"
+python -X utf8 src\hub_server.py --config pasagent.hub.json --check
+python -X utf8 src\hub_server.py --config pasagent.hub.json --no-auth
+python -X utf8 src\hub_server.py --config pasagent.hub.json --host 127.0.0.1 --port 19200
 python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.json --check
 python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasagent.hub.json --fallback deepseek/deepseek-chat --max-retries 2 --rate-limit-rpm 60 --check
 ```
@@ -192,6 +216,16 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 - `orchestration.triggers` 支持 `interval`（`every_seconds`，首次检查即触发，之后按间隔，上一次任务仍运行时跳过避免重叠）、`once`（`run_at` ISO 时间）与 `event`（`event` 名称，负载可经 `{{payload}}`、`{{event}}` 模板引用）。触发器默认 `enabled: false`，必须显式启用；`auto_start_triggers` 默认 `false`，需常驻自动调度时可用 `--watch-triggers` 或将 `auto_start_triggers` 设为 `true`。
 - 任务记录保存在 `orchestration.tasks_dir`（默认 `.pasagent/tasks`），审计事件追加到 `orchestration.audit_file`（默认 `.pasagent/orchestration.jsonl`），触发器状态写入 `orchestration.trigger_state_file`（默认 `.pasagent/triggers.json`）。
 - 并行工具调用默认关闭，可在 `agent.parallel_tool_calls` 与 `agent.max_parallel_tool_calls` 开启；只对同一波中参数解析成功且风险等级为 `read` 的工具并行执行，写/执行工具仍顺序经过权限策略与检查点。取消是协作式的：智能体在步骤间和工具执行前检查取消信号，已经阻塞在模型或外部工具调用中的请求在返回后才结束。
+
+第五阶段部署与界面配置说明：
+
+- `deployment.host` 默认为 `127.0.0.1`，`deployment.port` 默认为 `19200`。非回环地址部署必须启用 `deployment.auth`，`--no-auth` 只允许绑定回环地址用于本机调试。
+- `deployment.auth.enabled` 默认为 `true`。`tokens` 的每项包含 `token`（必填，支持 `env:`/`file:`）、`user`、`role`（`admin` / `operator` / `viewer`）、`tenant`（默认 `default`）和 `enabled`（默认 `true`）。能力清单只输出令牌数量与角色，不输出令牌明文或引用原文。
+- `deployment.tenants` 把租户名映射到独立 Hub 配置路径，默认始终包含 `default` 指向当前配置文件。每个租户拥有独立 `HubRuntime`、工具注册表、任务目录与审计文件；令牌引用未知租户会在配置加载时拒绝。
+- `viewer` 可查询健康、清单、工具、工作流、子智能体、任务、触发器与检查点；`operator` 可创建与取消/恢复任务、对话、运行工作流、触发事件与投递事件；检查点回滚与配置热重载仅允许 `admin`。
+- Web 控制台使用 `Authorization: Bearer` 或 `X-Hub-Token`；页面通过 `sessionStorage` 在当前标签页保存令牌，所有 `/api/*` 响应附带 `Cache-Control: no-store`，控制台响应带 CSP、`X-Frame-Options: DENY` 与 `X-Content-Type-Options: nosniff`。
+- `hub_tui.py` 直接使用 `HubRuntime`，适合 SSH 或无浏览器环境；`hub_server.py` 与 Web 控制台适合本机浏览器和受控局域网访问。两者复用同一套编排、触发器、检查点与权限策略。
+- 桌面外壳尚未在本阶段交付。未来若引入 Delphi 或 Lazarus 界面，必须采用官方 UI 设计器生成 `.dfm/.fmx/.lfm` 窗体文件并与 `.pas` 源码成对提交，禁止纯代码创建全部控件拼布局。
 
 权限模式说明：
 
@@ -234,6 +268,6 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 
 ## 八、当前边界与下一步
 
-当前不包含多租户、跨机分布式任务队列、容器级沙箱、自动摘要模型、可视化界面；隔离执行目前是进程级净化与无 Shell 启动。编排任务、工作流和触发器状态均为本地文件存储，后台任务运行在当前 Python 进程的守护线程中，进程退出后运行中的任务不会自动续跑，需要恢复时可在新进程用 `--resume-task` 恢复失败或取消记录。子智能体共享 Hub 的模型网关端点与凭据，只能覆盖模型名与参数，不能为单个子智能体切换不同 provider 凭据。触发器调度器需通过 `--watch-triggers` 或 `auto_start_triggers` 显式启动，事件触发通过 `--emit-event` 或智能体工具 `emit_hub_event` 投递；MCP、LingoFuse 与 Shell/Python 的任意文件副作用不在检查点覆盖范围内。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+当前不包含跨机分布式任务队列、容器级沙箱、自动摘要模型和桌面外壳；隔离执行目前是进程级净化与无 Shell 启动。编排任务、工作流和触发器状态均为本地文件存储，后台任务运行在当前 Python 进程的守护线程中，进程退出后运行中的任务不会自动续跑，需要恢复时可在新进程用 `--resume-task` 恢复失败或取消记录。子智能体共享 Hub 的模型网关端点与凭据，只能覆盖模型名与参数，不能为单个子智能体切换不同 provider 凭据。触发器调度器需通过 `--watch-triggers` 或 `auto_start_triggers` 显式启动，事件触发通过 `--emit-event` 或智能体工具 `emit_hub_event` 投递；MCP、LingoFuse 与 Shell/Python 的任意文件副作用不在检查点覆盖范围内。多租户通过独立配置文件和独立运行时目录隔离，不是数据库级行列权限系统；Web 控制台与 HTTP API 面向本机或受控内网，直接暴露公网时应在前方放置 TLS 反向代理。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-第四阶段已完成任务编排与多智能体：子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG、定时与事件触发，以及可审计的本地编排存储。下一步进入第五阶段多端交互与部署：TUI、Web 控制台与桌面外壳；若使用 Delphi 或 Lazarus，必须使用官方 UI 设计器并提交成对设计文件与源码；随后再扩展多用户、租户隔离、任务队列和鉴权。
+第五阶段已完成多端交互与部署：进程内 TUI、仅用标准库的 HTTP API 与 Web 控制台、Bearer 令牌与角色鉴权、按令牌租户隔离的运行时与任务存储，并通过 76 项单元测试。下一步进入第六阶段评测与运营：补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。桌面外壳如后续需要，按“官方 UI 设计器 + 成对设计文件与源码”的红线单独交付。
