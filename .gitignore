@@ -147,6 +147,9 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
+# Local hub runtime state
+.pasagent/
+
 # Environments
 .env
 .envrc
