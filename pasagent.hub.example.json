@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "workspace": ".",
+  "agent": {
+    "provider": "local",
+    "model": "",
+    "profile": "general",
+    "permission_mode": "standard",
+    "max_steps": 8,
+    "max_tool_calls": 30,
+    "max_history_chars": 180000,
+    "enable_tools": true
+  },
+  "context": {
+    "rules": ["PASAGENT.md", "AGENTS.md"],
+    "memory_file": ".pasagent/memory.jsonl",
+    "plan_file": ".pasagent/plan.json",
+    "audit_file": ".pasagent/audit.jsonl"
+  },
+  "sources": {
+    "builtin": {
+      "enabled": true,
+      "allow_write": true,
+      "allow_python": false,
+      "allow_shell": false
+    },
+    "lingofuse": {
+      "enabled": "auto",
+      "mode": "auto",
+      "endpoint": "ipc:agent",
+      "language": "pascal",
+      "risk": "execute",
+      "timeout_ms": 5000
+    },
+    "mcp_servers": []
+  }
+}

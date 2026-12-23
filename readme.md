@@ -504,6 +504,8 @@ flowchart TB
 >
 > **pasAgent HTTP 中转站**：`src/relay_server.py` 对客户端保持与本地模型服务一致的 OpenAI 兼容协议，上游可同时接本地模型、DeepSeek、OpenAI 与自定义端点，支持结构化输出、多模态图片、客户端 tools 透传与服务端 MCP 工具循环；说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)。
 
+> **pasAgent 应用中枢**：`src/pasagent_hub.py` + `src/hub_runtime.py` 把模型、工具、权限审计、项目规则、长期记忆、计划清单、LingoFuse 语言桥和通用 stdio MCP 连接器组装为可配置的应用中枢；通过 `ConnectorDescriptor` 与 `CapabilityManifest` 支持未来扩展几十种编程语言而不改主循环。架构规划与扩展契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)，示例配置见 [`pasagent.hub.example.json`](pasagent.hub.example.json)。
+
 ---
 
 ### 场景 B：客户端不支持 MCP（路径 B · 推荐）
@@ -676,6 +678,8 @@ flowchart TB
 **[src/Agent_Core_Guide.md](src/Agent_Core_Guide.md)**：🧠 **Python 本地智能体核心指南**（统一 provider、DeepSeek/OpenAI 接入、多步工具调用、多模态图片输入、结构化输出、会话持久化与 MCP 工具桥）。
 
 **[src/Relay_Server_Guide.md](src/Relay_Server_Guide.md)**：🔀 **pasAgent HTTP 中转站指南**（统一协议、多 provider 路由、能力查询、结构化输出兼容、多模态、客户端 tools 与服务端 MCP 工具循环）。
+
+**[src/Hub_Architecture_Guide.md](src/Hub_Architecture_Guide.md)**：🧭 **pasAgent 应用中枢架构与扩展契约**（权限审计、上下文记忆、计划工具、通用 MCP、LingoFuse 多语言连接器与分期路线图）。
 
 **[src/pascal_agent_api_ref_json.md](src/pascal_agent_api_ref_json.md)**：`agent_main` / `register_agent` JSON 结构详解。
 

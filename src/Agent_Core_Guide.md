@@ -2,6 +2,8 @@
 
 本页说明 pasAgent v3 新增的 Python 本地智能体核心：`src/local_agent.py`、`src/agent_tools.py` 与统一模型接入层 `src/providers.py`。它把本地大语言模型从“单轮输入输出”升级为真正的多步智能体运行时，默认直接对接 LM Studio 等 OpenAI 兼容本地后端，同时支持 DeepSeek、OpenAI、自定义兼容端点，支持多模态图片输入、多轮会话、工具调用、MCP/Pascal 工具桥与结构化输出。HTTP 中转站见 `src/Relay_Server_Guide.md`。
 
+应用中枢的总体架构、权限审计、上下文记忆、通用 MCP 连接器和多语言扩展契约见 `src/Hub_Architecture_Guide.md`。通过 `src/pasagent_hub.py --config pasagent.hub.json` 可以按配置组装本地智能体、LingoFuse 连接器和任意 stdio MCP 服务。
+
 ## 1. 定位与设计目标
 
 这个核心是 pasAgent 后续作为“中枢智能体应用核心”的 Python 底座，重点解决四个问题：

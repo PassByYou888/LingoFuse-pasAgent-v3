@@ -1,0 +1,152 @@
+# pasAgent v3 应用中枢规划与扩展契约
+
+本文档定义 pasAgent v3 从“本地智能体内核 + 统一模型中转站”升级为“应用中枢（Application Hub）”的总体架构、分期路线和扩展边界。核心约束只有一条：中枢不把某一种模型、某一种工具协议或 Pascal 这一门语言写死。LingoFuse 当前接 Pascal，未来接 30 种编程语言时，新增语言应只增加连接器配置或语言提供者包，不修改智能体主循环、权限模型和上下文体系。
+
+## 一、当前基线与真实缺口
+
+已经具备：
+
+- Python 标准库实现的本地智能体内核，支持多步工具调用、图片多模态输入、会话文件、JSONL 轨迹和结构化输出校验。
+- 统一 Provider 层，支持本地 OpenAI 兼容服务、DeepSeek、OpenAI 和自定义端点，并统一处理能力判断与结构化输出降级。
+- HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
+- LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
+
+仍然缺少的应用中枢能力：
+
+- 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
+- 通用 MCP 客户端，当前 MCP 桥主要服务 LingoFuse，无法通过配置挂载任意语言实现的 stdio MCP 服务。
+- 权限策略与审计，工具风险等级、危险命令拦截、只读模式和审批回调尚未形成统一策略层。
+- 上下文体系，缺少项目规则自动加载、长期记忆、计划清单和真正的历史压缩。
+- 可扩展的接口与治理，后续 TUI、Web、桌面端、多租户、队列和评测体系还没有稳定契约。
+
+## 二、目标架构
+
+1. 接口层。CLI、HTTP 中转站、未来的 TUI、Web 和桌面应用只调用中枢运行时，不直接操作具体模型或工具。桌面界面若使用 Delphi 或 Lazarus，必须遵守“设计器 + 代码”红线，窗体设计文件与源码成对提交。
+2. 运行时编排层。`LocalAgent` 负责多步循环、工具调用、结构化输出和多模态；`HubRuntime` 负责把配置组装成可运行实例。编排能力（计划、子智能体、后台任务、工作流）在这一层扩展。
+3. 模型网关层。`providers.py` 统一模型接入，`relay_server.py` 对外提供 OpenAI 兼容接口。后续只在此层增加多模型 fallback、重试、限流、成本统计和路由策略。
+4. 工具与连接器层。所有工具最终注册为 `ToolSpec`，附带来源、连接器、语言、风险等级和是否需要审批。连接器有三种形态：Python 内置工具、LingoFuse 语言桥、标准 MCP 服务。
+5. 上下文与记忆层。`HubContext` 统一组装系统提示、项目规则、计划、长期记忆和压缩后的历史。后续可在不改变工具协议的前提下替换为向量检索或更强的摘要器。
+6. 治理与观测层。`PermissionPolicy` 负责风险分级、危险命令拦截、审批回调和 JSONL 审计；后续扩展沙箱、检查点、回滚、令牌与成本统计。
+7. 扩展契约层。`ConnectorDescriptor`、`CapabilityManifest`、`ToolSpec` 和 `HubConfig` 是稳定边界。任何语言、模型、存储或界面都按契约接入，核心循环不感知具体实现。
+
+## 三、多语言扩展模型
+
+目标不是为 30 种语言各写一套智能体，而是让每一种语言只提供“工具提供者”或“MCP 服务”。
+
+接入路径一：LingoFuse 语言提供者。语言侧实现 LingoFuse 工具提供者并暴露 MCP 工具。中枢配置 `sources.lingofuse.language` 指向该语言，`endpoint` 和工具提供者应用名保持可配置。Pascal 只是 `language: "pascal"` 的一个实例。
+
+接入路径二：标准 MCP stdio 服务。任意语言实现一个按行 JSON-RPC 的 MCP stdio 服务，在 `sources.mcp_servers` 中声明 `id`、`language`、`command`、`args`、`risk` 和超时时间即可挂载。中枢自动完成初始化、工具枚举、命名空间隔离、调用转发和结果转换。
+
+接入路径三：Python 原生工具。仅用于中枢自身能力，例如时间、文件、计划、记忆和计算，不用于承载其他语言的业务工具。
+
+扩展规则：
+
+- 新增语言只需要新增配置项或语言提供者包，不修改 `local_agent.py` 主循环。
+- 工具名自动带连接器前缀，避免不同语言同名工具冲突；LingoFuse 桥继续使用原有兼容命名。
+- 每个连接器必须声明风险等级 `read`、`write` 或 `execute`，并进入权限策略和审计。
+- 能力清单 `manifest` 自动汇总已启用语言、连接器、传输协议和模型信息，供 CLI、中转站和未来界面展示。
+- 每新增一种语言，至少补一个模拟工具调用测试和一次 manifest 断言，确保连接器可被发现、可被授权、可被审计。
+
+## 四、分期路线图
+
+第一阶段，中枢地基，已在本轮落地。交付配置驱动的 `HubConfig`、`HubRuntime`、能力清单、权限策略与审计、项目规则、长期记忆、计划工具、通用 stdio MCP 客户端和 `pasagent_hub.py` CLI。目标是把扩展边界固定下来。
+
+第二阶段，模型网关与连接器增强。补多模型 fallback、超时重试、限流与令牌统计；为 MCP 增加 SSE 与 HTTP 传输；把 Hub 能力清单接入中转站能力端点；增加连接器健康检查与热重载配置。
+
+第三阶段，安全与可靠执行。补工作区外写入二次确认、命令白名单模式、隔离执行环境、工具调用检查点与回滚、密钥引用方式和更细粒度的审批策略。所有高风险操作默认拒绝，用户显式开启后才允许。
+
+第四阶段，任务编排与多智能体。在计划工具之上增加子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG，以及定时与事件触发。编排状态同样落入可审计存储。
+
+第五阶段，多端交互与部署。增加 TUI、Web 控制台和桌面外壳；桌面外壳如使用 Delphi 或 Lazarus，必须使用自带 UI 设计器并提交成对的设计文件与源码。随后增加多用户、租户隔离、任务队列和鉴权。
+
+第六阶段，评测与运营。补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。没有评测数据的优化不进入默认路径。
+
+## 五、第一阶段已落地模块
+
+- `src/hub_contracts.py`：连接器描述与能力清单契约。
+- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成。
+- `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截和 JSONL 审计。
+- `src/hub_context.py`：项目规则加载、长期记忆读写与检索、计划清单工具、历史压缩。
+- `src/hub_mcp.py`：通用 stdio MCP 客户端和工具注册。
+- `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`。
+- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--prompt` 和 `--interactive` 入口。
+- `pasagent.hub.example.json`：可直接复制修改的示例配置。
+- `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
+
+## 六、配置与使用示例
+
+```json
+{
+  "version": 1,
+  "workspace": ".",
+  "agent": {
+    "provider": "local",
+    "model": "",
+    "permission_mode": "standard"
+  },
+  "context": {
+    "rules": ["PASAGENT.md", "AGENTS.md"],
+    "memory_file": ".pasagent/memory.jsonl",
+    "plan_file": ".pasagent/plan.json",
+    "audit_file": ".pasagent/audit.jsonl"
+  },
+  "sources": {
+    "builtin": {"enabled": true, "allow_write": true},
+    "lingofuse": {"enabled": "auto", "endpoint": "ipc:agent", "language": "pascal", "risk": "execute"},
+    "mcp_servers": [
+      {
+        "id": "my-language-tools",
+        "language": "rust",
+        "command": ["my-mcp-server"],
+        "args": ["--stdio"],
+        "risk": "read",
+        "enabled": true
+      }
+    ]
+  }
+}
+```
+
+常用命令：
+
+```powershell
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --check
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --manifest
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --list-tools
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查工作区状态"
+```
+
+权限模式说明：
+
+- `readonly`：只允许只读工具，写入和执行一律拒绝。
+- `standard`：允许已注册工具，但拦截高危命令；带 `requires_approval` 的工具默认拒绝，除非配置了审批回调；配置 `trusted` 可完全放行。
+- `ask`：除只读工具外全部进入审批回调，无回调时拒绝。
+- `trusted`：完全信任，仅建议在隔离环境和明确受控任务中使用。
+
+## 七、后续扩展验收标准
+
+新增一种编程语言连接器时，应同时满足：
+
+- 能力清单能列出该连接器的 `language`、`transport`、`risk` 和已启用状态。
+- 工具调用经过同一套权限策略与审计，不得绕过 `ToolRegistry`。
+- 只读模式能阻断该连接器的写工具和执行工具。
+- 连接器启动失败不会拖垮中枢，其他连接器和内置工具仍可用。
+- 有对应的单元测试和至少一条真实或模拟调用证据。
+
+新增模型提供商时，应满足：
+
+- 在 `providers.py` 中声明能力与预设，不修改 Agent 主循环。
+- 结构化输出、多模态拦截和工具调用走统一适配层。
+- 中转站与本地智能体使用同一套 Provider 预设。
+
+新增界面时，应满足：
+
+- 只调用中枢运行时、能力清单和会话接口，不直接拼接模型请求。
+- Delphi 与 Lazarus 界面必须使用官方设计器，提交窗体设计文件与源码，不得在代码里直接创建全部控件拼布局。
+- 界面不得暴露密钥、审计以外的私有路径或内部标识。
+
+## 八、当前边界与下一步
+
+第一阶段不包含多租户、任务队列、沙箱隔离、SSE/HTTP MCP 传输、自动摘要模型、子智能体和可视化界面。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+
+下一步优先做三件事：一是把 Hub 能力清单接进 HTTP 中转站能力端点；二是补 MCP SSE/HTTP 传输与连接器健康检查；三是把权限审批接到交互式 CLI 和未来的 Web 控制台，形成可运营的应用中枢闭环。
