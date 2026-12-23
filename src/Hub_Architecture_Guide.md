@@ -4,14 +4,15 @@
 
 ## 一、当前基线与真实缺口
 
-已经具备：
+第一阶段启动时已经具备：
 
 - Python 标准库实现的本地智能体内核，支持多步工具调用、图片多模态输入、会话文件、JSONL 轨迹和结构化输出校验。
 - 统一 Provider 层，支持本地 OpenAI 兼容服务、DeepSeek、OpenAI 和自定义端点，并统一处理能力判断与结构化输出降级。
 - HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
 - LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
 
-仍然缺少的应用中枢能力：
+当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载与中转站能力接入）：
+
 
 - 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
 - 通用 MCP 客户端，当前 MCP 桥主要服务 LingoFuse，无法通过配置挂载任意语言实现的 stdio MCP 服务。
@@ -35,7 +36,12 @@
 
 接入路径一：LingoFuse 语言提供者。语言侧实现 LingoFuse 工具提供者并暴露 MCP 工具。中枢配置 `sources.lingofuse.language` 指向该语言，`endpoint` 和工具提供者应用名保持可配置。Pascal 只是 `language: "pascal"` 的一个实例。
 
-接入路径二：标准 MCP stdio 服务。任意语言实现一个按行 JSON-RPC 的 MCP stdio 服务，在 `sources.mcp_servers` 中声明 `id`、`language`、`command`、`args`、`risk` 和超时时间即可挂载。中枢自动完成初始化、工具枚举、命名空间隔离、调用转发和结果转换。
+接入路径二：标准 MCP 服务。支持两种传输：
+
+- stdio：任意语言实现一个按行 JSON-RPC 的 MCP stdio 服务，在 `sources.mcp_servers` 中声明 `id`、`language`、`command`、`args`、`risk` 和超时时间即可挂载。
+- Streamable HTTP：声明 `transport: "http"`（也接受 `streamable-http`、`mcp-http`、`http-sse`、`sse` 别名）、`url`、可选 `headers` 和 `timeout_s`。客户端通过 POST 发送 JSON-RPC，支持普通 JSON 或 `text/event-stream` 的 `data:` 响应，并自动记忆和回传 `Mcp-Session-Id`。`headers` 的值可用 `env:变量名` 引用环境变量，避免把密钥写进配置文件。
+
+中枢自动完成初始化、工具枚举、命名空间隔离、调用转发和结果转换。
 
 接入路径三：Python 原生工具。仅用于中枢自身能力，例如时间、文件、计划、记忆和计算，不用于承载其他语言的业务工具。
 
@@ -51,7 +57,7 @@
 
 第一阶段，中枢地基，已在本轮落地。交付配置驱动的 `HubConfig`、`HubRuntime`、能力清单、权限策略与审计、项目规则、长期记忆、计划工具、通用 stdio MCP 客户端和 `pasagent_hub.py` CLI。目标是把扩展边界固定下来。
 
-第二阶段，模型网关与连接器增强。补多模型 fallback、超时重试、限流与令牌统计；为 MCP 增加 SSE 与 HTTP 传输；把 Hub 能力清单接入中转站能力端点；增加连接器健康检查与热重载配置。
+第二阶段，模型网关与连接器增强（进行中）。已完成：为 MCP 增加 Streamable HTTP 传输（JSON 与 SSE 响应）、连接器健康检查、配置热重载，以及把 Hub 能力清单与工具注册接入 HTTP 中转站。仍待补：多模型 fallback、超时重试、限流与令牌统计。
 
 第三阶段，安全与可靠执行。补工作区外写入二次确认、命令白名单模式、隔离执行环境、工具调用检查点与回滚、密钥引用方式和更细粒度的审批策略。所有高风险操作默认拒绝，用户显式开启后才允许。
 
@@ -61,15 +67,16 @@
 
 第六阶段，评测与运营。补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。没有评测数据的优化不进入默认路径。
 
-## 五、第一阶段已落地模块
+## 五、第一、二阶段已落地模块
 
 - `src/hub_contracts.py`：连接器描述与能力清单契约。
 - `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成。
 - `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截和 JSONL 审计。
 - `src/hub_context.py`：项目规则加载、长期记忆读写与检索、计划清单工具、历史压缩。
-- `src/hub_mcp.py`：通用 stdio MCP 客户端和工具注册。
-- `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`。
-- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--prompt` 和 `--interactive` 入口。
+- `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册。
+- `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载。
+- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--prompt` 和 `--interactive` 入口；交互模式支持 `/health` 与 `/reload`。
+- `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册、权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单。
 - `pasagent.hub.example.json`：可直接复制修改的示例配置。
 - `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
 
@@ -97,8 +104,19 @@
       {
         "id": "my-language-tools",
         "language": "rust",
+        "transport": "stdio",
         "command": ["my-mcp-server"],
         "args": ["--stdio"],
+        "risk": "read",
+        "enabled": true
+      },
+      {
+        "id": "remote-tools",
+        "language": "go",
+        "transport": "http",
+        "url": "http://127.0.0.1:9000/mcp",
+        "headers": {"Authorization": "env:MCP_TOKEN"},
+        "timeout_s": 20,
         "risk": "read",
         "enabled": true
       }
@@ -113,8 +131,12 @@
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --check
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --manifest
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --list-tools
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --health
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查工作区状态"
+python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.json --check
 ```
+
+交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接。
 
 权限模式说明：
 
@@ -147,6 +169,6 @@ python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查�
 
 ## 八、当前边界与下一步
 
-第一阶段不包含多租户、任务队列、沙箱隔离、SSE/HTTP MCP 传输、自动摘要模型、子智能体和可视化界面。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+当前不包含多租户、任务队列、沙箱隔离、自动摘要模型、子智能体和可视化界面。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-下一步优先做三件事：一是把 Hub 能力清单接进 HTTP 中转站能力端点；二是补 MCP SSE/HTTP 传输与连接器健康检查；三是把权限审批接到交互式 CLI 和未来的 Web 控制台，形成可运营的应用中枢闭环。
+第二阶段已把 Hub 能力清单接进 HTTP 中转站，补齐 Streamable HTTP MCP（JSON/SSE 响应）、连接器健康检查与配置热重载。下一步优先补：一是模型网关的多模型 fallback、超时重试、限流与令牌统计；二是进入第三阶段安全与可靠执行，补工作区外写入二次确认、命令白名单、检查点与回滚；三是把权限审批接到交互式 CLI 和未来的 Web 控制台。
