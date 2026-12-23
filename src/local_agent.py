@@ -137,6 +137,17 @@ class AgentError(RuntimeError):
 class BackendError(AgentError):
     """Local model backend returned an error or could not be reached."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        retryable: Optional[bool] = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
+
 
 # ---------------------------------------------------------------------------
 # OpenAI-compatible local backend client (standard library only)
@@ -299,17 +310,24 @@ class OpenAICompatibleClient:
             body = resp.read().decode("utf-8", errors="replace")
             if resp.status < 200 or resp.status >= 300:
                 raise BackendError(
-                    f"后端 /chat/completions 返回 HTTP {resp.status}：{body[:800]}"
+                    f"后端 /chat/completions 返回 HTTP {resp.status}：{body[:800]}",
+                    status_code=resp.status,
                 )
             try:
                 parsed = json.loads(body)
             except json.JSONDecodeError as exc:
-                raise BackendError(f"后端返回非 JSON：{body[:300]}") from exc
+                raise BackendError(f"后端返回非 JSON：{body[:300]}", retryable=False) from exc
             if isinstance(parsed, dict) and parsed.get("error"):
-                raise BackendError(f"模型后端错误：{parsed.get('error')}")
+                raise BackendError(
+                    f"模型后端错误：{parsed.get('error')}",
+                    retryable=False,
+                )
             choices = parsed.get("choices") if isinstance(parsed, dict) else None
             if not isinstance(choices, list) or not choices:
-                raise BackendError(f"后端响应缺少 choices：{body[:300]}")
+                raise BackendError(
+                    f"后端响应缺少 choices：{body[:300]}",
+                    retryable=False,
+                )
             choice = choices[0] if isinstance(choices[0], dict) else {}
             message = choice.get("message")
             if not isinstance(message, dict):
@@ -320,7 +338,7 @@ class OpenAICompatibleClient:
                 "usage": parsed.get("usage") if isinstance(parsed, dict) else None,
             }
         except (OSError, socket.timeout) as exc:
-            raise BackendError(f"连接模型后端失败：{exc}") from exc
+            raise BackendError(f"连接模型后端失败：{exc}", status_code=0, retryable=True) from exc
         finally:
             conn.close()
 
@@ -360,7 +378,8 @@ class OpenAICompatibleClient:
             if resp.status < 200 or resp.status >= 300:
                 body = resp.read().decode("utf-8", errors="replace")
                 raise BackendError(
-                    f"后端 /chat/completions 返回 HTTP {resp.status}：{body[:800]}"
+                    f"后端 /chat/completions 返回 HTTP {resp.status}：{body[:800]}",
+                    status_code=resp.status,
                 )
 
             if "text/event-stream" not in content_type:
@@ -369,6 +388,7 @@ class OpenAICompatibleClient:
                 return
 
             tool_acc: Dict[int, Dict[str, Any]] = {}
+            usage: Optional[Dict[str, Any]] = None
             while True:
                 raw_line = resp.readline()
                 if not raw_line:
@@ -389,7 +409,9 @@ class OpenAICompatibleClient:
                     logger.debug("忽略无法解析的 SSE 行：%s", data[:200])
                     continue
                 if isinstance(chunk, dict) and chunk.get("error"):
-                    raise BackendError(f"模型后端错误：{chunk.get('error')}")
+                    raise BackendError(f"模型后端错误：{chunk.get('error')}", retryable=False)
+                if isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict):
+                    usage = chunk["usage"]
                 choices = chunk.get("choices") if isinstance(chunk, dict) else None
                 if not isinstance(choices, list) or not choices:
                     continue
@@ -413,8 +435,10 @@ class OpenAICompatibleClient:
             if tool_acc:
                 calls = [tool_acc[i] for i in sorted(tool_acc)]
                 yield {"type": "tool_calls", "calls": calls}
+            if usage is not None:
+                yield {"type": "usage", "usage": usage}
         except (OSError, socket.timeout) as exc:
-            raise BackendError(f"连接本地模型后端失败：{exc}") from exc
+            raise BackendError(f"连接本地模型后端失败：{exc}", status_code=0, retryable=True) from exc
         finally:
             conn.close()
 
@@ -438,6 +462,9 @@ class OpenAICompatibleClient:
         calls = message.get("tool_calls")
         if isinstance(calls, list) and calls:
             yield {"type": "tool_calls", "calls": calls}
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        if isinstance(usage, dict):
+            yield {"type": "usage", "usage": usage}
 
 
 def _accumulate_tool_call(

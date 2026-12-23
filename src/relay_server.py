@@ -47,6 +47,14 @@ try:
         tool_result_to_text,
     )
     from local_agent import BackendError, OpenAICompatibleClient
+    from relay_gateway import (
+        GatewayStats,
+        RateLimiter,
+        RetryPolicy,
+        is_retryable_backend_error,
+        merge_usage,
+        normalize_usage,
+    )
     from providers import (
         Capabilities,
         ProviderConfigError,
@@ -70,6 +78,14 @@ except ImportError:  # pragma: no cover - package import fallback
         tool_result_to_text,
     )
     from .local_agent import BackendError, OpenAICompatibleClient  # type: ignore
+    from .relay_gateway import (  # type: ignore
+        GatewayStats,
+        RateLimiter,
+        RetryPolicy,
+        is_retryable_backend_error,
+        merge_usage,
+        normalize_usage,
+    )
     from .providers import (  # type: ignore
         Capabilities,
         ProviderConfigError,
@@ -98,20 +114,31 @@ logger = logging.getLogger("pasagent.relay")
 
 
 class RelayError(RuntimeError):
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        retry_after: Optional[float] = None,
+    ) -> None:
         super().__init__(message)
         self.status = int(status)
         self.code = code
         self.message = message
+        self.retry_after = retry_after
 
     def to_payload(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "error": {
                 "message": self.message,
                 "type": self.code,
                 "code": self.code,
             }
         }
+        if self.retry_after is not None:
+            payload["error"]["retry_after"] = round(max(0.0, self.retry_after), 3)
+        return payload
 
 
 @dataclass
@@ -143,6 +170,11 @@ class RelayConfig:
     max_tool_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS
     server_api_key: str = ""
     strict_structured: bool = True
+    max_retries: int = 2
+    retry_backoff_ms: int = 200
+    retry_max_backoff_ms: int = 2000
+    rate_limit_rpm: int = 0
+    fallbacks: List[str] = field(default_factory=list)
 
 
 class RelayService:
@@ -222,6 +254,16 @@ class RelayService:
         self._model_cache: Dict[str, List[str]] = {}
         self._model_cache_lock = threading.Lock()
         self._close_lock = threading.Lock()
+        self._retry_policy = RetryPolicy(
+            max_retries=max(0, int(config.max_retries)),
+            backoff_ms=max(0, int(config.retry_backoff_ms)),
+            max_backoff_ms=max(0, int(config.retry_max_backoff_ms)),
+        )
+        self._rate_limiters: Dict[str, RateLimiter] = {
+            name: RateLimiter(max(0, int(config.rate_limit_rpm)))
+            for name in self.providers
+        }
+        self._stats = GatewayStats()
 
     def _build_providers(self) -> None:
         names: List[str] = []
@@ -308,6 +350,113 @@ class RelayService:
             self._model_cache[name] = list(models)
         return models
 
+    def _route_candidates(self, requested_model: str) -> List[str]:
+        candidates: List[str] = [requested_model or ""]
+        for item in self.config.fallbacks:
+            spec = str(item or "").strip()
+            if spec and spec not in candidates:
+                candidates.append(spec)
+        return candidates
+
+    def _is_fallback_eligible(self, exc: Optional[BaseException]) -> bool:
+        if isinstance(exc, BackendError):
+            return True
+        if isinstance(exc, RelayError):
+            return exc.code in {
+                "upstream_error",
+                "provider_not_configured",
+                "no_model_available",
+                "vision_unsupported",
+                "rate_limited",
+                "structured_output_invalid",
+            }
+        return False
+
+    def _acquire_rate_limit(self, provider_name: str) -> None:
+        limiter = self._rate_limiters.get(provider_name)
+        if limiter is None or not limiter.enabled:
+            return
+        allowed, retry_after = limiter.try_acquire()
+        if allowed:
+            return
+        self._stats.record_rate_limit(provider_name)
+        raise RelayError(
+            429,
+            "rate_limited",
+            f"provider={provider_name} 达到本地限流上限（{limiter.limit} 次/分钟），"
+            f"请在 {retry_after:.2f} 秒后重试",
+            retry_after=retry_after,
+        )
+
+    def _with_retry(self, provider_name: str, fn: Any) -> Tuple[Any, int]:
+        policy = self._retry_policy
+        attempts = policy.total_attempts
+        last_exc: Optional[BaseException] = None
+        for attempt in range(attempts):
+            self._acquire_rate_limit(provider_name)
+            self._stats.record_attempt(provider_name)
+            started = time.monotonic()
+            try:
+                result = fn()
+                self._stats.record_latency(
+                    provider_name, (time.monotonic() - started) * 1000.0
+                )
+                return result, attempt + 1
+            except BackendError as exc:
+                last_exc = exc
+                self._stats.record_error(
+                    provider_name, str(exc), getattr(exc, "status_code", None)
+                )
+                if attempt + 1 >= attempts or not is_retryable_backend_error(exc):
+                    raise
+                self._stats.record_retry(provider_name)
+                delay = policy.delay_seconds(attempt)
+                if delay > 0:
+                    time.sleep(delay)
+        if last_exc is not None:
+            raise last_exc
+        raise RelayError(502, "upstream_error", "上游模型调用失败")
+
+    def _call_chat_once(
+        self,
+        client: OpenAICompatibleClient,
+        model: str,
+        upstream: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        return client.chat_completion(
+            model,
+            upstream.get("messages") or [],
+            **_strip_client_kwargs(self._call_kwargs(upstream)),
+        )
+
+    def _open_passthrough_stream(
+        self,
+        provider_name: str,
+        model: str,
+        client: OpenAICompatibleClient,
+        upstream: Dict[str, Any],
+    ) -> Tuple[Any, Optional[Dict[str, Any]], int]:
+        kwargs = self._call_kwargs(upstream)
+
+        def open_once() -> Tuple[Any, Optional[Dict[str, Any]]]:
+            iterator = iter(client.stream_chat(
+                model,
+                upstream.get("messages") or [],
+                tools=kwargs.get("tools"),
+                temperature=kwargs.get("temperature"),
+                max_tokens=kwargs.get("max_tokens"),
+                tool_choice=kwargs.get("tool_choice"),
+                response_format=kwargs.get("response_format"),
+            ))
+            try:
+                first = next(iterator)
+            except StopIteration:
+                first = None
+            return iterator, first
+
+        (iterator, first_event), attempts = self._with_retry(provider_name, open_once)
+        return iterator, first_event, attempts
+
     def resolve_route(self, requested_model: str) -> Tuple[str, str, ProviderRuntime, Capabilities, OpenAICompatibleClient]:
         provider_name, model_from_route = parse_model_route(
             requested_model,
@@ -365,10 +514,33 @@ class RelayService:
             "default_provider": self.config.default_provider,
             "providers": providers,
             "mcp": self._mcp_public_status(),
+            "gateway": self.gateway_config_payload(),
+            "stats": self._stats.snapshot(),
         }
         if self.hub_runtime is not None:
             data["hub"] = self.hub_runtime.manifest()
         return data
+
+    def gateway_config_payload(self) -> Dict[str, Any]:
+        return {
+            "retry": self._retry_policy.to_dict(),
+            "rate_limit": {
+                "limit_per_minute": max(0, int(self.config.rate_limit_rpm)),
+                "enabled": max(0, int(self.config.rate_limit_rpm)) > 0,
+                "scope": "per_provider_sliding_window",
+            },
+            "fallbacks": list(self.config.fallbacks),
+            "rate_limiters": {
+                name: limiter.snapshot()
+                for name, limiter in self._rate_limiters.items()
+            },
+        }
+
+    def stats_payload(self) -> Dict[str, Any]:
+        snapshot = self._stats.snapshot()
+        snapshot["object"] = "pasagent.gateway_stats"
+        snapshot["gateway"] = self.gateway_config_payload()
+        return snapshot
 
     def _mcp_public_status(self) -> Dict[str, Any]:
         info = self.mcp_info or {}
@@ -550,19 +722,44 @@ class RelayService:
         max_steps = max(1, int(self.config.max_steps))
         trace: List[Dict[str, Any]] = []
         total_calls = 0
+        total_usage: Optional[Dict[str, int]] = None
         for _step in range(max_steps):
-            response = client.chat_completion(
-                model,
-                messages,
-                temperature=kwargs.get("temperature"),
-                max_tokens=kwargs.get("max_tokens"),
-                tools=kwargs.get("tools"),
-                tool_choice=kwargs.get("tool_choice"),
-                response_format=kwargs.get("response_format"),
-            )
+            try:
+                response, _attempts = self._with_retry(
+                    provider_name,
+                    lambda: client.chat_completion(
+                        model,
+                        messages,
+                        temperature=kwargs.get("temperature"),
+                        max_tokens=kwargs.get("max_tokens"),
+                        tools=kwargs.get("tools"),
+                        tool_choice=kwargs.get("tool_choice"),
+                        response_format=kwargs.get("response_format"),
+                    ),
+                )
+            except BackendError as exc:
+                if trace:
+                    raise RelayError(
+                        502,
+                        "upstream_error_after_tools",
+                        f"已执行 MCP 工具后上游模型失败：{exc}",
+                    ) from exc
+                raise
+            except RelayError as exc:
+                if trace:
+                    raise RelayError(
+                        502,
+                        "upstream_error_after_tools",
+                        f"已执行 MCP 工具后上游调用失败：{exc.message}",
+                    ) from exc
+                raise
+            total_usage = merge_usage(total_usage, response.get("usage"))
             message = response.get("message") or {}
             calls = message.get("tool_calls")
             if not isinstance(calls, list) or not calls:
+                if total_usage:
+                    response = dict(response)
+                    response["usage"] = total_usage
                 return response, trace
             # Only execute when every requested tool is an MCP tool owned by the relay.
             names = []
@@ -570,6 +767,9 @@ class RelayService:
                 fn = call.get("function") if isinstance(call, dict) else None
                 names.append(str((fn or {}).get("name") or ""))
             if not all(name in mcp_names for name in names):
+                if total_usage:
+                    response = dict(response)
+                    response["usage"] = total_usage
                 return response, trace
             assistant_message: Dict[str, Any] = {
                 "role": "assistant",
@@ -603,6 +803,8 @@ class RelayService:
                     "ok": bool(isinstance(result, dict) and result.get("ok", True)),
                     "result_preview": result_text[:240],
                 })
+        if total_usage:
+            self._stats.record_usage(provider_name, total_usage)
         raise RelayError(
             504,
             "agent_max_steps",
@@ -619,6 +821,7 @@ class RelayService:
         content: List[str] = []
         reasoning: List[str] = []
         tool_calls: List[Dict[str, Any]] = []
+        usage: Optional[Dict[str, Any]] = None
         for event in client.stream_chat(
             model,
             upstream_payload.get("messages") or [],
@@ -635,6 +838,8 @@ class RelayService:
                 reasoning.append(str(event.get("text") or ""))
             elif etype == "tool_calls":
                 tool_calls = list(event.get("calls") or [])
+            elif etype == "usage":
+                usage = event.get("usage")
         message: Dict[str, Any] = {
             "role": "assistant",
             "content": "".join(content) if content else None,
@@ -644,7 +849,7 @@ class RelayService:
         if tool_calls:
             message["tool_calls"] = tool_calls
         finish_reason = "tool_calls" if tool_calls else "stop"
-        return {"message": message, "finish_reason": finish_reason, "usage": None}
+        return {"message": message, "finish_reason": finish_reason, "usage": usage}
 
     def _response_model_name(self, requested_model: str, provider_name: str, model: str) -> str:
         if requested_model and "/" in requested_model:
@@ -665,6 +870,7 @@ class RelayService:
         response: Dict[str, Any],
         trace: List[Dict[str, Any]],
         response_format: Optional[Dict[str, Any]],
+        gateway_meta: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         message = response.get("message") if isinstance(response.get("message"), dict) else {}
         message = dict(message)
@@ -700,6 +906,11 @@ class RelayService:
                 "tool_trace": trace,
                 "structured_ok": structured_ok,
                 "structured_error": structured_error,
+                "gateway": gateway_meta or {
+                    "fallback_used": False,
+                    "fallback_index": 0,
+                    "attempts": 1,
+                },
             },
         }
         if response.get("usage"):
@@ -710,49 +921,106 @@ class RelayService:
         """Return (response_json, mode) where mode is 'json' or 'sse'."""
         if not isinstance(payload, dict):
             raise RelayError(400, "invalid_request", "请求体必须是 JSON 对象")
+        self._stats.record_request()
         requested_model = str(payload.get("model") or "")
-        provider_name, model, runtime, caps, client = self.resolve_route(requested_model)
-        upstream = self._prepare_request(payload, provider_name, caps)
-        meta = upstream.pop("_pasagent")
-        response_format = meta.get("response_format")
-        stream_requested = bool(payload.get("stream"))
-        mcp_injected = bool(meta.get("mcp_tools_injected"))
-        agent_loop = bool(meta.get("agent_loop")) and mcp_injected
-
-        if agent_loop:
-            response, trace = self._run_agent_loop(
-                provider_name, model, client, upstream, caps
-            )
-            completion = self._build_completion(
-                requested_model, provider_name, model, caps, response, trace, response_format
-            )
-            return completion, ("sse" if stream_requested else "json")
-
-        if stream_requested and not response_format:
-            # True passthrough streaming for pure chat; buffer only when MCP loop or
-            # structured validation requires a full response.
-            return self._stream_passthrough(
-                requested_model, provider_name, model, caps, client, upstream,
-                response_format=None,
-            ), "sse-body"
-
-        if stream_requested:
-            response = self._collect_stream_to_message(client, model, upstream)
-            trace: List[Dict[str, Any]] = []
-        else:
+        candidates = self._route_candidates(requested_model)
+        primary_provider = ""
+        primary_model = ""
+        last_exc: Optional[BaseException] = None
+        last_provider = ""
+        for index, candidate_model in enumerate(candidates):
+            provider_name = ""
             try:
-                response = client.chat_completion(
-                    model,
-                    upstream.get("messages") or [],
-                    **_strip_client_kwargs(self._call_kwargs(upstream)),
+                provider_name, model, runtime, caps, client = self.resolve_route(candidate_model)
+                if index == 0:
+                    primary_provider, primary_model = provider_name, model
+                upstream = self._prepare_request(payload, provider_name, caps)
+                meta = upstream.pop("_pasagent")
+                response_format = meta.get("response_format")
+                stream_requested = bool(payload.get("stream"))
+                mcp_injected = bool(meta.get("mcp_tools_injected"))
+                agent_loop = bool(meta.get("agent_loop")) and mcp_injected
+                gateway_meta: Dict[str, Any] = {
+                    "fallback_used": index > 0,
+                    "fallback_index": index,
+                }
+                if index > 0:
+                    primary_id = (
+                        format_model_id(primary_provider, primary_model)
+                        if primary_provider else (requested_model or "default")
+                    )
+                    gateway_meta["fallback_from"] = primary_id
+
+                if agent_loop:
+                    response, trace = self._run_agent_loop(
+                        provider_name, model, client, upstream, caps
+                    )
+                    self._stats.record_usage(provider_name, response.get("usage"))
+                    try:
+                        completion = self._build_completion(
+                            requested_model, provider_name, model, caps, response,
+                            trace, response_format, gateway_meta=gateway_meta,
+                        )
+                    except RelayError as exc:
+                        if trace and exc.code == "structured_output_invalid":
+                            raise RelayError(
+                                exc.status,
+                                "structured_output_invalid_after_tools",
+                                exc.message,
+                            ) from exc
+                        raise
+                    self._stats.record_request_ok(provider_name)
+                    return completion, ("sse" if stream_requested else "json")
+
+                if stream_requested and not response_format:
+                    # True passthrough streaming for pure chat; buffer only when MCP loop or
+                    # structured validation requires a full response. Open the stream and
+                    # prefetch the first event before committing headers, so retry/fallback
+                    # can still return JSON on upstream failures.
+                    iterator, first_event, attempts = self._open_passthrough_stream(
+                        provider_name, model, client, upstream
+                    )
+                    gateway_meta["attempts"] = attempts
+                    self._stats.record_request_ok(provider_name)
+                    return self._stream_passthrough(
+                        requested_model, provider_name, model, caps, iterator,
+                        pending_first=first_event, gateway_meta=gateway_meta,
+                    ), "sse-body"
+
+                if stream_requested:
+                    response, attempts = self._with_retry(
+                        provider_name,
+                        lambda: self._collect_stream_to_message(client, model, upstream),
+                    )
+                else:
+                    response, attempts = self._with_retry(
+                        provider_name,
+                        lambda: self._call_chat_once(client, model, upstream),
+                    )
+                gateway_meta["attempts"] = attempts
+                self._stats.record_usage(provider_name, response.get("usage"))
+                completion = self._build_completion(
+                    requested_model, provider_name, model, caps, response, [],
+                    response_format, gateway_meta=gateway_meta,
                 )
-            except BackendError as exc:
-                raise RelayError(502, "upstream_error", str(exc)) from exc
-            trace = []
-        completion = self._build_completion(
-            requested_model, provider_name, model, caps, response, trace, response_format
-        )
-        return completion, ("sse" if stream_requested else "json")
+                self._stats.record_request_ok(provider_name)
+                return completion, ("sse" if stream_requested else "json")
+            except (BackendError, RelayError) as exc:
+                last_exc = exc
+                last_provider = provider_name
+                if index + 1 < len(candidates) and self._is_fallback_eligible(exc):
+                    self._stats.record_fallback()
+                    continue
+                self._stats.record_request_failed(provider_name)
+                if isinstance(exc, BackendError):
+                    raise RelayError(502, "upstream_error", str(exc)) from exc
+                raise
+        self._stats.record_request_failed(last_provider)
+        if isinstance(last_exc, BackendError):
+            raise RelayError(502, "upstream_error", str(last_exc)) from last_exc
+        if last_exc is not None:
+            raise last_exc
+        raise RelayError(500, "internal_error", "没有可用模型路由")
 
     def _stream_passthrough(
         self,
@@ -760,24 +1028,16 @@ class RelayService:
         provider_name: str,
         model: str,
         caps: Capabilities,
-        client: OpenAICompatibleClient,
-        upstream: Dict[str, Any],
-        response_format: Optional[Dict[str, Any]],
+        iterator: Any,
+        *,
+        pending_first: Optional[Dict[str, Any]] = None,
+        gateway_meta: Optional[Dict[str, Any]] = None,
     ) -> Iterable[bytes]:
-        kwargs = self._call_kwargs(upstream)
-        iterator = iter(client.stream_chat(
-            model,
-            upstream.get("messages") or [],
-            tools=kwargs.get("tools"),
-            temperature=kwargs.get("temperature"),
-            max_tokens=kwargs.get("max_tokens"),
-            tool_choice=kwargs.get("tool_choice"),
-            response_format=kwargs.get("response_format"),
-        ))
         response_model = self._response_model_name(requested_model, provider_name, model)
         chat_id = f"chatcmpl-{uuid.uuid4().hex}"
         created = int(time.time())
         saw_tool = False
+        usage: Optional[Dict[str, Any]] = None
 
         def encode_chunk(delta: Dict[str, Any], finish_reason: Optional[str]) -> bytes:
             chunk = {
@@ -793,25 +1053,57 @@ class RelayService:
             }
             return ("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode("utf-8")
 
-        first = True
-        # Pull first event before sending headers so backend failures can still return JSON.
-        pending_first: Optional[Dict[str, Any]] = None
-        try:
-            pending_first = next(iterator)
-        except StopIteration:
-            pending_first = None
         yield encode_chunk({"role": "assistant"}, None)
-        if pending_first is not None:
-            for etype, text in _event_to_delta(pending_first):
-                if etype == "tool_calls":
-                    saw_tool = True
-                yield encode_chunk(text, None)
-        for event in iterator:
-            for etype, delta in _event_to_delta(event):
-                if etype == "tool_calls":
-                    saw_tool = True
-                yield encode_chunk(delta, None)
-        yield encode_chunk({}, "tool_calls" if saw_tool else "stop")
+        try:
+            if pending_first is not None:
+                if pending_first.get("type") == "usage":
+                    usage = pending_first.get("usage")
+                for etype, text in _event_to_delta(pending_first):
+                    if etype == "tool_calls":
+                        saw_tool = True
+                    yield encode_chunk(text, None)
+            for event in iterator:
+                if event.get("type") == "usage":
+                    usage = event.get("usage")
+                    continue
+                for etype, delta in _event_to_delta(event):
+                    if etype == "tool_calls":
+                        saw_tool = True
+                    yield encode_chunk(delta, None)
+        except BackendError as exc:
+            self._stats.record_error(
+                provider_name, str(exc), getattr(exc, "status_code", None)
+            )
+            raise
+        finally:
+            if usage is not None:
+                self._stats.record_usage(provider_name, usage)
+        final_chunk: Dict[str, Any] = {
+            "id": chat_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": response_model,
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls" if saw_tool else "stop",
+            }],
+            "pasagent": {
+                "provider": provider_name,
+                "upstream_model": model,
+                "capabilities": caps.to_dict(),
+                "gateway": gateway_meta or {
+                    "fallback_used": False,
+                    "fallback_index": 0,
+                    "attempts": 1,
+                },
+            },
+        }
+        if usage is not None:
+            normalized = normalize_usage(usage)
+            if normalized:
+                final_chunk["usage"] = normalized
+        yield ("data: " + json.dumps(final_chunk, ensure_ascii=False) + "\n\n").encode("utf-8")
         yield b"data: [DONE]\n\n"
 
     def close(self) -> None:
@@ -912,6 +1204,9 @@ def _completion_to_sse(completion: Dict[str, Any]) -> Iterable[bytes]:
     }
     if pasagent:
         final_chunk["pasagent"] = pasagent
+    usage = normalize_usage(completion.get("usage"))
+    if usage:
+        final_chunk["usage"] = usage
     yield ("data: " + json.dumps(final_chunk, ensure_ascii=False) + "\n\n").encode("utf-8")
     yield b"data: [DONE]\n\n"
 
@@ -997,6 +1292,9 @@ class RelayRequestHandler(BaseHTTPRequestHandler):
                 return
             if path in ("/v1/capabilities", "/capabilities", "/v1/providers"):
                 self._send_json(200, self.service.capabilities_payload())
+                return
+            if path in ("/v1/stats", "/stats"):
+                self._send_json(200, self.service.stats_payload())
                 return
             raise RelayError(404, "not_found", f"未知路径：{path}")
         except RelayError as exc:
@@ -1090,6 +1388,29 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.set_defaults(vision_override=None)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=int(os.environ.get("PASAGENT_RELAY_MAX_RETRIES", "2")),
+        help="上游超时或 429/5xx 时的最大重试次数（默认 2，0 表示不重试）",
+    )
+    parser.add_argument(
+        "--retry-backoff-ms",
+        type=int,
+        default=int(os.environ.get("PASAGENT_RELAY_RETRY_BACKOFF_MS", "200")),
+        help="重试指数退避基准毫秒（默认 200）",
+    )
+    parser.add_argument(
+        "--rate-limit-rpm",
+        type=int,
+        default=int(os.environ.get("PASAGENT_RELAY_RATE_LIMIT_RPM", "0")),
+        help="每个 provider 每分钟最多上游请求数（0 表示不限流）",
+    )
+    parser.add_argument(
+        "--fallback",
+        default=os.environ.get("PASAGENT_RELAY_FALLBACKS", ""),
+        help="逗号分隔的备用模型路由，按顺序 fallback，如 deepseek/deepseek-chat,local/qwen3",
+    )
+    parser.add_argument(
         "--mcp",
         choices=["auto", "on", "off"],
         default=os.environ.get("PASAGENT_MCP", "auto").lower(),
@@ -1166,6 +1487,14 @@ def config_from_args(args: argparse.Namespace) -> RelayConfig:
         max_tool_result_chars=args.max_tool_result_chars,
         server_api_key=args.server_api_key,
         strict_structured=args.strict_structured,
+        max_retries=max(0, int(args.max_retries)),
+        retry_backoff_ms=max(0, int(args.retry_backoff_ms)),
+        rate_limit_rpm=max(0, int(args.rate_limit_rpm)),
+        fallbacks=[
+            item.strip()
+            for item in str(args.fallback or "").replace(";", ",").split(",")
+            if item.strip()
+        ],
     )
 
 
