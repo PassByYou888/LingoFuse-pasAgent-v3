@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pasAgent Hub 控制台</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <section id="login-view" class="login-shell" hidden>
+    <div class="login-card">
+      <div class="brand-mark">PA</div>
+      <h1>pasAgent Hub</h1>
+      <p class="muted">输入部署配置中签发的访问令牌，进入应用中枢控制台。</p>
+      <form id="login-form" class="stack">
+        <label for="token-input">访问令牌</label>
+        <input id="token-input" name="token" type="password" autocomplete="off" placeholder="Bearer token" required>
+        <button type="submit" class="primary">连接中枢</button>
+        <button type="button" id="local-connect-btn" class="ghost">本机免鉴权连接（--no-auth）</button>
+        <div id="login-error" class="error-text" role="alert"></div>
+      </form>
+      <p class="hint">本机调试可使用 <code>--no-auth</code> 直接连接；令牌仅保存在当前浏览器标签页的 sessionStorage。</p>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark small">PA</div>
+        <div>
+          <div class="brand-name">pasAgent Hub</div>
+          <div class="brand-sub">Application Hub Console</div>
+        </div>
+      </div>
+      <nav class="nav" id="main-nav">
+        <button type="button" class="nav-item active" data-view="dashboard">总览</button>
+        <button type="button" class="nav-item" data-view="chat">对话</button>
+        <button type="button" class="nav-item" data-view="tasks">任务</button>
+        <button type="button" class="nav-item" data-view="workflows">工作流</button>
+        <button type="button" class="nav-item" data-view="triggers">触发器</button>
+        <button type="button" class="nav-item" data-view="system">系统与安全</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="user-chip" class="user-chip"></div>
+        <button type="button" id="logout-btn" class="ghost small-btn">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="view-title">总览</h2>
+          <div id="view-subtitle" class="muted small"></div>
+        </div>
+        <div class="topbar-actions">
+          <span id="connection-status" class="status-pill">未连接</span>
+          <button type="button" id="refresh-btn" class="secondary">刷新</button>
+        </div>
+      </header>
+
+      <section id="view-dashboard" class="view">
+        <div id="stat-grid" class="stat-grid"></div>
+        <div class="panel-grid">
+          <article class="panel">
+            <header class="panel-head"><h3>连接器健康</h3></header>
+            <div id="connector-list" class="list-stack"></div>
+          </article>
+          <article class="panel">
+            <header class="panel-head"><h3>最近任务</h3></header>
+            <div id="recent-tasks" class="list-stack"></div>
+          </article>
+        </div>
+        <article class="panel">
+          <header class="panel-head"><h3>能力摘要</h3></header>
+          <div id="manifest-summary" class="kv-grid"></div>
+        </article>
+      </section>
+
+      <section id="view-chat" class="view" hidden>
+        <article class="panel chat-panel">
+          <div id="chat-log" class="chat-log"></div>
+          <form id="chat-form" class="chat-form">
+            <div class="chat-controls">
+              <label for="chat-agent">子智能体</label>
+              <select id="chat-agent"></select>
+              <label class="checkbox"><input type="checkbox" id="chat-wait" checked> 等待回答</label>
+            </div>
+            <div class="chat-input-row">
+              <textarea id="chat-input" rows="3" placeholder="输入任务或问题，Enter 发送，Shift+Enter 换行"></textarea>
+              <button type="submit" class="primary">发送</button>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <section id="view-tasks" class="view" hidden>
+        <article class="panel">
+          <header class="panel-head"><h3>新建后台任务</h3></header>
+          <form id="task-form" class="form-grid">
+            <div class="field">
+              <label for="task-prompt">任务描述</label>
+              <textarea id="task-prompt" rows="2" placeholder="描述要交给子智能体完成的任务" required></textarea>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="task-agent">子智能体</label>
+                <select id="task-agent"></select>
+              </div>
+              <div class="field">
+                <label for="task-name">任务名称（可选）</label>
+                <input id="task-name" type="text" placeholder="web-task">
+              </div>
+              <button type="submit" class="primary align-end">提交任务</button>
+            </div>
+          </form>
+        </article>
+        <div class="panel-grid wide-left">
+          <article class="panel">
+            <header class="panel-head">
+              <h3>任务列表</h3>
+              <select id="task-filter" class="compact-select">
+                <option value="">全部状态</option>
+                <option value="running">运行中</option>
+                <option value="pending">排队中</option>
+                <option value="succeeded">成功</option>
+                <option value="failed">失败</option>
+                <option value="cancelled">已取消</option>
+              </select>
+            </header>
+            <div id="task-list" class="item-list"></div>
+          </article>
+          <article class="panel">
+            <header class="panel-head">
+              <h3>任务详情</h3>
+              <button type="button" id="task-detail-refresh" class="ghost small-btn">刷新</button>
+            </header>
+            <div id="task-detail" class="detail-box"><p class="muted">选择左侧任务查看状态与结果。</p></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="view-workflows" class="view" hidden>
+        <div id="workflow-list" class="workflow-grid"></div>
+      </section>
+
+      <section id="view-triggers" class="view" hidden>
+        <article class="panel">
+          <header class="panel-head">
+            <h3>触发器控制</h3>
+            <button type="button" id="run-due-btn" class="secondary small-btn">运行到期触发器</button>
+          </header>
+          <div id="trigger-list" class="list-stack"></div>
+        </article>
+        <article class="panel">
+          <header class="panel-head"><h3>发送事件</h3></header>
+          <form id="event-form" class="form-grid">
+            <div class="field-row">
+              <div class="field">
+                <label for="event-name">事件名称</label>
+                <input id="event-name" type="text" placeholder="build.done" required>
+              </div>
+              <button type="submit" class="primary align-end">发送事件</button>
+            </div>
+            <div class="field">
+              <label for="event-payload">负载 JSON（可选）</label>
+              <textarea id="event-payload" rows="3" placeholder='{"task":"demo"}'></textarea>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <section id="view-system" class="view" hidden>
+        <div class="panel-grid">
+          <article class="panel">
+            <header class="panel-head">
+              <h3>配置与部署</h3>
+              <button type="button" id="reload-btn" class="secondary small-btn">热重载配置</button>
+            </header>
+            <div id="deployment-info" class="kv-grid"></div>
+          </article>
+          <article class="panel">
+            <header class="panel-head"><h3>检查点</h3></header>
+            <div id="checkpoint-list" class="list-stack"></div>
+          </article>
+        </div>
+        <article class="panel">
+          <header class="panel-head">
+            <h3>健康与清单原始数据</h3>
+            <div class="tab-row">
+              <button type="button" class="tab-btn active" data-raw="health">health</button>
+              <button type="button" class="tab-btn" data-raw="manifest">manifest</button>
+              <button type="button" class="tab-btn" data-raw="tools">tools</button>
+            </div>
+          </header>
+          <pre id="raw-json" class="json-box"></pre>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

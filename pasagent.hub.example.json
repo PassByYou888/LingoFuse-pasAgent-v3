@@ -104,6 +104,34 @@
       }
     ]
   },
+  "deployment": {
+    "host": "127.0.0.1",
+    "port": 19200,
+    "auth": {
+      "enabled": true,
+      "tokens": [
+        {
+          "token": "env:PASAGENT_HUB_ADMIN_TOKEN",
+          "user": "admin",
+          "role": "admin",
+          "tenant": "default"
+        },
+        {
+          "token": "env:PASAGENT_HUB_OPERATOR_TOKEN",
+          "user": "operator",
+          "role": "operator",
+          "tenant": "default"
+        },
+        {
+          "token": "env:PASAGENT_HUB_VIEWER_TOKEN",
+          "user": "viewer",
+          "role": "viewer",
+          "tenant": "default"
+        }
+      ]
+    },
+    "tenants": {}
+  },
   "sources": {
     "builtin": {
       "enabled": true,

@@ -269,6 +269,84 @@ class HubConfig:
             "triggers": len(self.triggers),
         }
 
+        deployment = data.get("deployment")
+        if deployment is None:
+            deployment = {}
+        if not isinstance(deployment, dict):
+            raise HubConfigError("deployment 必须是 JSON 对象")
+        self.deployment_host = str(deployment.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+        try:
+            self.deployment_port = int(deployment.get("port", 19200))
+        except (TypeError, ValueError) as exc:
+            raise HubConfigError("deployment.port 必须是整数") from exc
+        if not (0 <= self.deployment_port <= 65535):
+            raise HubConfigError("deployment.port 必须在 0-65535 之间")
+        auth_raw = deployment.get("auth")
+        if auth_raw is None:
+            auth_raw = {}
+        if not isinstance(auth_raw, dict):
+            raise HubConfigError("deployment.auth 必须是 JSON 对象")
+        self.deployment_auth_enabled = bool(auth_raw.get("enabled", True))
+        tokens_raw = auth_raw.get("tokens")
+        if tokens_raw is None:
+            tokens_raw = []
+        if not isinstance(tokens_raw, list):
+            raise HubConfigError("deployment.auth.tokens 必须是数组")
+        self.deployment_tokens: List[Dict[str, Any]] = []
+        for index, raw_token in enumerate(tokens_raw):
+            if not isinstance(raw_token, dict):
+                raise HubConfigError(f"deployment.auth.tokens[{index}] 必须是对象")
+            token_value = raw_token.get("token")
+            if not isinstance(token_value, str) or not token_value.strip():
+                raise HubConfigError(f"deployment.auth.tokens[{index}].token 不能为空")
+            role = str(raw_token.get("role") or "viewer").strip().lower()
+            if role not in ("admin", "operator", "viewer"):
+                raise HubConfigError(
+                    f"deployment.auth.tokens[{index}].role 必须是 admin/operator/viewer"
+                )
+            entry = dict(raw_token)
+            entry["token"] = token_value.strip()
+            entry["role"] = role
+            entry["user"] = str(entry.get("user") or f"user-{index + 1}").strip()
+            entry["tenant"] = str(entry.get("tenant") or "default").strip() or "default"
+            entry["enabled"] = bool(entry.get("enabled", True))
+            self.deployment_tokens.append(entry)
+        tenants_raw = deployment.get("tenants")
+        if tenants_raw is None:
+            tenants_raw = {}
+        if not isinstance(tenants_raw, dict):
+            raise HubConfigError("deployment.tenants 必须是对象")
+        self.deployment_tenants: Dict[str, Path] = {
+            "default": self.path,
+        }
+        for tenant_name, tenant_value in tenants_raw.items():
+            name = str(tenant_name or "").strip()
+            if not name:
+                raise HubConfigError("deployment.tenants 名称不能为空")
+            if isinstance(tenant_value, dict):
+                path_value = tenant_value.get("config") or tenant_value.get("config_path")
+            else:
+                path_value = tenant_value
+            if not isinstance(path_value, str) or not path_value.strip():
+                raise HubConfigError(f"deployment.tenants.{name} 缺少 config 路径")
+            resolved_tenant = _resolve_path(self.base_dir, path_value)
+            if resolved_tenant is None:
+                raise HubConfigError(f"deployment.tenants.{name} 路径为空")
+            self.deployment_tenants[name] = resolved_tenant
+        for entry in self.deployment_tokens:
+            if entry["enabled"] and entry["tenant"] not in self.deployment_tenants:
+                raise HubConfigError(
+                    f"deployment.auth token 引用了未知租户：{entry['tenant']}"
+                )
+        self.deployment: Dict[str, Any] = {
+            "host": self.deployment_host,
+            "port": self.deployment_port,
+            "auth_enabled": self.deployment_auth_enabled,
+            "tokens": len([t for t in self.deployment_tokens if t.get("enabled", True)]),
+            "roles": ["admin", "operator", "viewer"],
+            "tenants": sorted(self.deployment_tenants.keys()),
+        }
+
         sources = data.get("sources")
         if sources is None:
             sources = {}
@@ -419,6 +497,18 @@ class HubConfig:
             warnings.append("Shell 已启用但命令白名单为空，所有 Shell 命令都会被拒绝")
         if not self.orchestration_enabled and any(t.get("enabled") for t in self.triggers):
             warnings.append("orchestration 已禁用，已启用的触发器不会运行")
+        if self.deployment_auth_enabled and not any(
+            t.get("enabled", True) for t in self.deployment_tokens
+        ):
+            warnings.append("deployment.auth 已启用但未配置启用中的 token，hub_server 将拒绝启动")
+        host = self.deployment_host.lower()
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            if not self.deployment_auth_enabled:
+                issues.append("非回环地址部署必须启用 deployment.auth")
+            else:
+                warnings.append(
+                    "部署在非回环地址时请使用反向代理终止 TLS 或限制可信网络访问"
+                )
         api_key = self.agent.get("api_key")
         if SecretResolver.is_reference(api_key) and str(api_key).strip().startswith("env:"):
             env_name = str(api_key).strip()[4:].strip()
@@ -434,6 +524,10 @@ class HubConfig:
             "orchestration_enabled": self.orchestration_enabled,
             "workflows": len(self.workflows),
             "triggers": len(self.triggers),
+            "deployment_host": self.deployment_host,
+            "deployment_port": self.deployment_port,
+            "deployment_auth_enabled": self.deployment_auth_enabled,
+            "deployment_tenants": sorted(self.deployment_tenants.keys()),
         }
 
     def manifest(self, policy: Optional[PermissionPolicy] = None) -> Dict[str, Any]:
@@ -544,6 +638,16 @@ class HubConfig:
                 "max_parallel_tasks": self.max_parallel_tasks,
                 "max_parallel_nodes": self.max_parallel_nodes,
                 "audit_enabled": bool(self.orchestration_audit_file),
+            },
+            deployment={
+                "host": self.deployment_host,
+                "port": self.deployment_port,
+                "auth_enabled": self.deployment_auth_enabled,
+                "token_count": len([
+                    t for t in self.deployment_tokens if t.get("enabled", True)
+                ]),
+                "roles": ["admin", "operator", "viewer"],
+                "tenants": sorted(self.deployment_tenants.keys()),
             },
         )
         return manifest.to_dict()

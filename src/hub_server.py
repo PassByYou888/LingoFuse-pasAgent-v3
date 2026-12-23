@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Local HTTP API + Web console server for the pasAgent application hub.
+
+Uses only the Python standard library.  Each authenticated token belongs to a
+role (viewer / operator / admin) and a tenant; each tenant maps to an isolated
+HubRuntime built from its own Hub config file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import sys
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from hub_auth import AuthError, AuthPrincipal, HubAuthManager
+    from hub_checkpoint import CheckpointError
+    from hub_config import HubConfig, HubConfigError
+    from hub_orchestrator import OrchestrationError, WorkflowError
+    from hub_runtime import HubRuntime
+    from hub_triggers import TriggerError
+except ImportError:  # pragma: no cover - package import fallback
+    from .hub_auth import AuthError, AuthPrincipal, HubAuthManager  # type: ignore
+    from .hub_checkpoint import CheckpointError  # type: ignore
+    from .hub_config import HubConfig, HubConfigError  # type: ignore
+    from .hub_orchestrator import OrchestrationError, WorkflowError  # type: ignore
+    from .hub_runtime import HubRuntime  # type: ignore
+    from .hub_triggers import TriggerError  # type: ignore
+
+
+MAX_BODY_BYTES = 2 * 1024 * 1024
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+class HubServerError(RuntimeError):
+    """Raised for server startup or request handling errors."""
+
+
+class HubServerApp:
+    """Tenant runtime registry + JSON API dispatcher."""
+
+    def __init__(
+        self,
+        config_path: str | Path,
+        *,
+        no_auth: bool = False,
+        host: Optional[str] = None,
+        port: Optional[int] = None,
+    ) -> None:
+        self.config_path = Path(config_path).expanduser().resolve()
+        base_config = HubConfig.load(self.config_path)
+        self.base_config = base_config
+        self.host = (host or base_config.deployment_host or "127.0.0.1").strip()
+        self.port = int(port if port is not None else base_config.deployment_port)
+        self.no_auth = bool(no_auth)
+        self.auth_enabled = bool(base_config.deployment_auth_enabled and not self.no_auth)
+        loopback = self.host.lower() in LOOPBACK_HOSTS
+        if self.no_auth and not loopback:
+            raise HubServerError("--no-auth 仅允许绑定回环地址（127.0.0.1/localhost/::1）")
+        if not loopback and (self.no_auth or not base_config.deployment_auth_enabled):
+            raise HubServerError("非回环地址部署必须启用 deployment.auth")
+        enabled_tokens = [
+            token for token in base_config.deployment_tokens if token.get("enabled", True)
+        ]
+        if self.auth_enabled and not enabled_tokens:
+            raise HubServerError(
+                "鉴权已启用但没有启用中的 token；请配置 deployment.auth.tokens，"
+                "或在本地回环地址使用 --no-auth"
+            )
+        self.auth = HubAuthManager(
+            base_config.deployment_tokens,
+            resolver=base_config.build_secret_resolver(),
+            enabled=self.auth_enabled,
+            default_tenant="default",
+        )
+        self.tenants: Dict[str, Path] = dict(base_config.deployment_tenants)
+        self.runtimes: Dict[str, HubRuntime] = {}
+        self.assets_dir = Path(__file__).resolve().parent / "console_assets"
+        try:
+            for tenant, tenant_path in self.tenants.items():
+                resolved = Path(tenant_path).expanduser().resolve()
+                cfg = base_config if resolved == self.config_path else HubConfig.load(resolved)
+                self.runtimes[tenant] = HubRuntime(cfg)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        for runtime in list(self.runtimes.values()):
+            try:
+                runtime.close()
+            except Exception:
+                pass
+        self.runtimes.clear()
+
+    def deployment_summary(self) -> Dict[str, Any]:
+        bound_port = self.port
+        return {
+            "host": self.host,
+            "port": bound_port,
+            "auth_enabled": self.auth_enabled,
+            "anonymous": self.no_auth,
+            "tenants": sorted(self.runtimes.keys()),
+            "default_tenant": "default",
+            "roles": ["admin", "operator", "viewer"],
+        }
+
+    def _runtime_for(self, principal: AuthPrincipal) -> HubRuntime:
+        runtime = self.runtimes.get(principal.tenant)
+        if runtime is None:
+            raise AuthError(f"租户不存在：{principal.tenant}", status=403)
+        return runtime
+
+    @staticmethod
+    def _json_body(body: Any) -> Dict[str, Any]:
+        if body is None:
+            return {}
+        if not isinstance(body, dict):
+            raise HubServerError("请求体必须是 JSON 对象")
+        return body
+
+    def dispatch_api(
+        self,
+        method: str,
+        raw_path: str,
+        body: Any = None,
+        token: Optional[str] = None,
+    ) -> Tuple[int, Dict[str, Any]]:
+        try:
+            principal = self.auth.authenticate(token)
+        except AuthError as exc:
+            return exc.status, {"ok": False, "error": str(exc)}
+        try:
+            return self._route(method.upper(), raw_path, body, principal)
+        except AuthError as exc:
+            return exc.status, {"ok": False, "error": str(exc)}
+        except (HubServerError, OrchestrationError, WorkflowError, TriggerError, CheckpointError) as exc:
+            message = str(exc)
+            status = 404 if ("不存在" in message or "未知工作流" in message) else 400
+            return status, {"ok": False, "error": message}
+        except Exception as exc:  # pragma: no cover - defensive boundary
+            return 500, {"ok": False, "error": f"服务内部错误：{type(exc).__name__}: {exc}"}
+
+    def _route(
+        self,
+        method: str,
+        raw_path: str,
+        body: Any,
+        principal: AuthPrincipal,
+    ) -> Tuple[int, Dict[str, Any]]:
+        parsed = urllib.parse.urlsplit(raw_path)
+        path = parsed.path.rstrip("/") or "/"
+        query = urllib.parse.parse_qs(parsed.query)
+        segments = [
+            urllib.parse.unquote(part)
+            for part in path.strip("/").split("/")
+            if part
+        ]
+        if not segments or segments[0] != "api":
+            return 404, {"ok": False, "error": "接口不存在"}
+        parts = segments[1:]
+        if method == "GET" and parts == ["whoami"]:
+            return 200, {
+                "ok": True,
+                **principal.to_public_dict(),
+                "auth_enabled": self.auth_enabled,
+                "tenants": sorted(self.runtimes.keys()),
+            }
+        runtime = self._runtime_for(principal)
+        orchestrator = runtime.orchestrator
+        triggers = runtime.triggers
+
+        if method == "GET" and parts == ["health"]:
+            return 200, runtime.health()
+        if method == "GET" and parts == ["manifest"]:
+            return 200, runtime.manifest()
+        if method == "GET" and parts == ["tools"]:
+            return 200, {"tools": runtime.list_tools()}
+        if method == "GET" and parts == ["workflows"]:
+            if orchestrator is None:
+                return 200, {"workflows": {}}
+            workflows: Dict[str, Any] = {}
+            for name, definition in orchestrator.workflows.items():
+                workflows[name] = {
+                    "name": name,
+                    "description": str(definition.get("description") or ""),
+                    "nodes": definition.get("nodes") or [],
+                    "output": str(definition.get("output") or ""),
+                }
+            return 200, {"workflows": workflows}
+        if method == "GET" and parts == ["subagents"]:
+            return 200, {
+                "subagents": orchestrator.list_subagents() if orchestrator is not None else {}
+            }
+        if method == "GET" and parts == ["tasks"]:
+            if orchestrator is None:
+                return 200, {"tasks": [], "count": 0}
+            raw_limit = (query.get("limit") or ["50"])[0]
+            try:
+                limit = max(1, min(200, int(raw_limit)))
+            except ValueError:
+                limit = 50
+            status_filter = (query.get("status") or [""])[0].strip() or None
+            tasks = orchestrator.list_tasks(limit=limit, status=status_filter)
+            return 200, {"tasks": tasks, "count": len(tasks)}
+        if method == "GET" and len(parts) == 2 and parts[0] == "tasks":
+            HubAuthManager.require(principal, "viewer")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            return 200, orchestrator.get_task(parts[1])
+        if method == "POST" and parts == ["tasks"]:
+            HubAuthManager.require(principal, "operator")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            payload = self._json_body(body)
+            prompt = str(payload.get("prompt") or payload.get("message") or "").strip()
+            if not prompt:
+                raise HubServerError("prompt 不能为空")
+            agent = str(payload.get("agent") or "default").strip() or "default"
+            wait = bool(payload.get("wait", False))
+            task = orchestrator.submit_agent(
+                name=str(payload.get("name") or "web-task"),
+                prompt=prompt,
+                agent=agent,
+                metadata={"source": "web-api", "user": principal.user},
+                wait=wait,
+            )
+            return 200, {"ok": True, "task": task, "task_id": task["id"]}
+        if method == "POST" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
+            HubAuthManager.require(principal, "operator")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            result = orchestrator.cancel_task(parts[1])
+            return 200, result
+        if method == "POST" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "resume":
+            HubAuthManager.require(principal, "operator")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            payload = self._json_body(body)
+            wait = bool(payload.get("wait", False))
+            return 200, {"ok": True, "task": orchestrator.resume_task(parts[1], wait=wait)}
+        if method == "POST" and parts == ["chat"]:
+            HubAuthManager.require(principal, "operator")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            payload = self._json_body(body)
+            message = str(payload.get("message") or payload.get("prompt") or "").strip()
+            if not message:
+                raise HubServerError("message 不能为空")
+            agent = str(payload.get("agent") or "default").strip() or "default"
+            wait = bool(payload.get("wait", True))
+            task = orchestrator.submit_agent(
+                name="web-chat",
+                prompt=message,
+                agent=agent,
+                metadata={"source": "web-chat", "user": principal.user},
+                wait=wait,
+            )
+            return 200, {"ok": True, "task": task, "task_id": task["id"]}
+        if method == "POST" and len(parts) == 3 and parts[0] == "workflows" and parts[2] == "run":
+            HubAuthManager.require(principal, "operator")
+            if orchestrator is None:
+                raise HubServerError("编排功能未启用")
+            payload = self._json_body(body)
+            variables = payload.get("variables")
+            if variables is not None and not isinstance(variables, dict):
+                raise HubServerError("variables 必须是 JSON 对象")
+            task = orchestrator.run_workflow(
+                parts[1],
+                str(payload.get("input") or ""),
+                variables=variables or {},
+                wait=bool(payload.get("wait", False)),
+                metadata={"source": "web-api", "user": principal.user},
+            )
+            return 200, {"ok": True, "task": task, "task_id": task["id"]}
+        if method == "GET" and parts == ["triggers"]:
+            return 200, {
+                "triggers": triggers.list_triggers() if triggers is not None else []
+            }
+        if method == "POST" and parts == ["triggers", "run-due"]:
+            HubAuthManager.require(principal, "operator")
+            results = triggers.run_due(wait=False) if triggers is not None else []
+            return 200, {"ok": True, "results": results}
+        if method == "POST" and parts == ["events"]:
+            HubAuthManager.require(principal, "operator")
+            if triggers is None:
+                raise HubServerError("触发器未启用")
+            payload = self._json_body(body)
+            event_name = str(payload.get("event") or "").strip()
+            if not event_name:
+                raise HubServerError("event 不能为空")
+            event_payload = payload.get("payload")
+            if event_payload is None:
+                event_payload = {}
+            results = triggers.emit_event(event_name, event_payload, wait=False)
+            return 200, {"ok": True, "results": results}
+        if method == "GET" and parts == ["checkpoints"]:
+            HubAuthManager.require(principal, "operator")
+            store = runtime.checkpoints
+            if store is None:
+                return 200, {"enabled": False, "count": 0, "checkpoints": []}
+            raw_limit = (query.get("limit") or ["50"])[0]
+            try:
+                limit = max(1, min(200, int(raw_limit)))
+            except ValueError:
+                limit = 50
+            return 200, {
+                "enabled": True,
+                "count": store.count(),
+                "checkpoints": store.list(limit=limit),
+            }
+        if method == "POST" and parts == ["checkpoints", "rollback"]:
+            HubAuthManager.require(principal, "admin")
+            store = runtime.checkpoints
+            if store is None:
+                raise HubServerError("检查点功能未启用")
+            payload = self._json_body(body)
+            checkpoint_id = str(payload.get("checkpoint_id") or "").strip()
+            if not checkpoint_id:
+                raise HubServerError("checkpoint_id 不能为空")
+            return 200, store.rollback(checkpoint_id)
+        if method == "POST" and parts == ["reload"]:
+            HubAuthManager.require(principal, "admin")
+            health = runtime.reload()
+            return 200, {"ok": True, "health": health}
+        return 404, {"ok": False, "error": "接口不存在"}
+
+
+class HubHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class HubRequestHandler(BaseHTTPRequestHandler):
+    server_version = "pasAgentHub/0.7"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        if getattr(self.server, "quiet", False):
+            return
+        sys.stderr.write("[hub_server] %s - %s\n" % (self.address_string(), fmt % args))
+
+    def _send_bytes(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(
+            status,
+            data,
+            "application/json; charset=utf-8",
+            {"Cache-Control": "no-store"},
+        )
+
+    def _serve_static(self, name: str) -> None:
+        assets: Path = self.server.app.assets_dir
+        if name == "":
+            name = "index.html"
+        allowed = {"index.html", "app.js", "styles.css", "favicon.svg"}
+        if name not in allowed:
+            self._send_json(404, {"ok": False, "error": "资源不存在"})
+            return
+        target = assets / name
+        if not target.exists():
+            self._send_json(404, {"ok": False, "error": "资源不存在"})
+            return
+        content_types = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".svg": "image/svg+xml",
+        }
+        body = target.read_bytes()
+        headers = {}
+        if name == "index.html":
+            headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self'; script-src 'self'; "
+                "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'self'"
+            )
+            headers["Cache-Control"] = "no-cache"
+        self._send_bytes(
+            200,
+            body,
+            content_types.get(target.suffix.lower(), "application/octet-stream"),
+            headers,
+        )
+
+    def _read_body(self) -> Tuple[Optional[bytes], Optional[Tuple[int, Dict[str, Any]]]]:
+        raw_length = self.headers.get("Content-Length")
+        if not raw_length:
+            return b"", None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None, (400, {"ok": False, "error": "Content-Length 非法"})
+        if length < 0:
+            return None, (400, {"ok": False, "error": "Content-Length 非法"})
+        if length > MAX_BODY_BYTES:
+            return None, (413, {"ok": False, "error": "请求体过大"})
+        return self.rfile.read(length) if length else b"", None
+
+    def _bearer_token(self) -> Optional[str]:
+        header = self.headers.get("Authorization") or ""
+        if header.lower().startswith("bearer "):
+            return header[7:].strip() or None
+        alt = self.headers.get("X-Hub-Token")
+        return alt.strip() if alt and alt.strip() else None
+
+    def _handle(self, method: str) -> None:
+        app: HubServerApp = self.server.app
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        if method == "GET" and path == "/healthz":
+            self._send_json(200, {"ok": True, "service": "pasagent-hub"})
+            return
+        if method == "GET" and path in ("/", "/index.html"):
+            self._serve_static("index.html")
+            return
+        if method == "GET" and path.startswith("/static/"):
+            self._serve_static(path[len("/static/"):])
+            return
+        if not path.startswith("/api/"):
+            self._send_json(404, {"ok": False, "error": "路径不存在"})
+            return
+        body: Any = None
+        if method in ("POST", "PUT", "PATCH"):
+            raw_body, error = self._read_body()
+            if error is not None:
+                self._send_json(error[0], error[1])
+                return
+            if raw_body:
+                try:
+                    body = json.loads(raw_body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "请求体不是合法 JSON"})
+                    return
+            else:
+                body = {}
+        status, payload = app.dispatch_api(method, self.path, body, self._bearer_token())
+        self._send_json(status, payload)
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib handler name
+        self._handle("GET")
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib handler name
+        self._handle("POST")
+
+
+def create_http_server(
+    app: HubServerApp,
+    *,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    quiet: bool = False,
+) -> HubHTTPServer:
+    bind_host = host or app.host
+    bind_port = int(port if port is not None else app.port)
+    server_cls: Any = HubHTTPServer
+    if ":" in bind_host:
+        class HubHTTPServerV6(HubHTTPServer):
+            address_family = socket.AF_INET6
+        server_cls = HubHTTPServerV6
+    httpd = server_cls((bind_host, bind_port), HubRequestHandler)
+    httpd.app = app
+    httpd.quiet = quiet
+    return httpd
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hub_server",
+        description="pasAgent Hub 本地 Web 控制台与 JSON API 服务。",
+    )
+    parser.add_argument("--config", default="pasagent.hub.json", help="Hub JSON 配置路径")
+    parser.add_argument("--host", default=None, help="监听地址（覆盖 deployment.host）")
+    parser.add_argument("--port", type=int, default=None, help="监听端口（覆盖 deployment.port）")
+    parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="关闭令牌鉴权，仅允许绑定回环地址，适合本机调试",
+    )
+    parser.add_argument("--check", action="store_true", help="校验配置并输出部署摘要")
+    parser.add_argument("--quiet", action="store_true", help="不打印访问日志")
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        config = HubConfig.load(args.config)
+    except HubConfigError as exc:
+        print(f"配置错误：{exc}", file=sys.stderr)
+        return 2
+    if args.check:
+        report = config.check()
+        report["deployment_manifest"] = config.manifest().get("deployment", {})
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report.get("ok") else 1
+    try:
+        app = HubServerApp(
+            args.config,
+            no_auth=args.no_auth,
+            host=args.host,
+            port=args.port,
+        )
+    except (AuthError, HubConfigError, HubServerError) as exc:
+        print(f"启动失败：{exc}", file=sys.stderr)
+        return 2
+    try:
+        httpd = create_http_server(app, host=app.host, port=app.port, quiet=args.quiet)
+    except OSError as exc:
+        app.close()
+        print(f"监听失败：{exc}", file=sys.stderr)
+        return 2
+    bound_host, bound_port = httpd.server_address[0], httpd.server_address[1]
+    if ":" in str(bound_host):
+        url_host = f"[{bound_host}]"
+    else:
+        url_host = str(bound_host)
+    print(f"pasAgent Hub 控制台已启动：http://{url_host}:{bound_port}/")
+    if app.no_auth:
+        print("警告：已启用 --no-auth，仅限本机调试使用。", file=sys.stderr)
+    try:
+        httpd.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        httpd.server_close()
+        app.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
