@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -132,8 +133,21 @@ class HubConfig:
             server["id"] = server_id
             if "enabled" not in server:
                 server["enabled"] = True
-            if server.get("enabled", True) and not server.get("command"):
-                raise HubConfigError(f"mcp_servers[{index}] 缺少 command")
+            raw_transport = str(server.get("transport") or "").lower().strip()
+            if not raw_transport:
+                raw_transport = "http" if server.get("url") and not server.get("command") else "stdio"
+            if raw_transport in ("streamable-http", "mcp-http", "http-sse", "sse"):
+                raw_transport = "http"
+            if raw_transport not in ("stdio", "http"):
+                raise HubConfigError(
+                    f"mcp_servers[{index}] 不支持 transport：{raw_transport}；可选 stdio/http"
+                )
+            server["transport"] = raw_transport
+            if server.get("enabled", True):
+                if raw_transport == "stdio" and not server.get("command"):
+                    raise HubConfigError(f"mcp_servers[{index}] 缺少 command")
+                if raw_transport == "http" and not str(server.get("url") or "").strip():
+                    raise HubConfigError(f"mcp_servers[{index}] 缺少 url")
             self.mcp_servers.append(server)
 
     @classmethod
@@ -164,6 +178,11 @@ class HubConfig:
             issues.append(f"工作区不是目录：{self.workspace}")
         enabled_servers = [s for s in self.mcp_servers if s.get("enabled", True)]
         for server in enabled_servers:
+            transport = str(server.get("transport") or "stdio")
+            if transport == "http":
+                if not str(server.get("url") or "").strip():
+                    issues.append(f"MCP server {server.get('id')} 缺少 url")
+                continue
             command = server.get("command")
             if not command:
                 issues.append(f"MCP server {server.get('id')} 缺少 command")
@@ -217,26 +236,41 @@ class HubConfig:
             },
         ))
         for server in self.mcp_servers:
-            command = server.get("command")
-            if isinstance(command, list) and command:
-                command_name = Path(str(command[0])).name
-            elif isinstance(command, str):
-                command_name = Path(command.split()[0]).name if command.strip() else ""
+            transport = str(server.get("transport") or "stdio")
+            if transport == "http":
+                parsed = urllib.parse.urlparse(str(server.get("url") or ""))
+                safe_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+                details = {
+                    "url": safe_url,
+                    "headers_count": len(server.get("headers") or {}),
+                    "timeout_s": float(server.get("timeout_s") or 30),
+                }
+                kind = "mcp-http"
+                transport_name = "mcp-http"
             else:
-                command_name = ""
-            connectors.append(ConnectorDescriptor(
-                id=str(server.get("id")),
-                kind="mcp-stdio",
-                language=str(server.get("language") or "agnostic"),
-                transport="mcp-stdio",
-                enabled=bool(server.get("enabled", True)),
-                risk=str(server.get("risk") or "execute"),
-                capabilities=["mcp-tools"],
-                details={
+                command = server.get("command")
+                if isinstance(command, list) and command:
+                    command_name = Path(str(command[0])).name
+                elif isinstance(command, str):
+                    command_name = Path(command.split()[0]).name if command.strip() else ""
+                else:
+                    command_name = ""
+                details = {
                     "command": command_name,
                     "args_count": len(server.get("args") or []),
                     "timeout_s": float(server.get("timeout_s") or 30),
-                },
+                }
+                kind = "mcp-stdio"
+                transport_name = "mcp-stdio"
+            connectors.append(ConnectorDescriptor(
+                id=str(server.get("id")),
+                kind=kind,
+                language=str(server.get("language") or "agnostic"),
+                transport=transport_name,
+                enabled=bool(server.get("enabled", True)),
+                risk=str(server.get("risk") or "execute"),
+                capabilities=["mcp-tools"],
+                details=details,
             ))
         permission = policy.describe() if policy else {
             "mode": str(self.agent.get("permission_mode") or "standard"),
