@@ -43,9 +43,9 @@ v3 与 v2 的根本区别在于 **多模态（Multimodal）架构**。
 
 ## 📌 v3 当前状态
 
-**当前版本：`0.9.0` · 七阶段路线图全部完成 · 96/96 单元测试通过**
+**当前版本：`0.10.0` · 八阶段路线图全部完成 · 102/102 单元测试通过**
 
-pasAgent v3 已从单点协议桥接工具演进为 Python 驱动的应用中枢：统一接入本地模型、DeepSeek、OpenAI 与自定义端点，覆盖智能体循环、多模态输入、结构化输出、任务编排、多端交互、MCP 服务端与评测运营。
+pasAgent v3 已从单点协议桥接工具演进为 Python 驱动的应用中枢：统一接入本地模型、DeepSeek、OpenAI 与自定义端点，覆盖智能体循环、多模态输入、结构化输出、持久化多轮会话、任务编排、多端交互、MCP 服务端与评测运营。
 
 | 能力域 | 当前能力 | 状态 |
 | --- | --- | --- |
@@ -54,11 +54,12 @@ pasAgent v3 已从单点协议桥接工具演进为 Python 驱动的应用中枢
 | 应用中枢 | 配置、权限审计、检查点、记忆、计划与语言连接器 | 已完成 |
 | 任务编排 | 子智能体、工作流 DAG、后台任务、取消恢复与触发器 | 已完成 |
 | 多端交互 | CLI、HTTP API、Web 控制台与 TUI | 已完成 |
+| 多轮会话 | 持久化会话、上下文延续、会话 CRUD 与 Web 会话管理 | 已完成 |
 | MCP 服务端 | stdio 与 HTTP `/mcp` 暴露中枢工具，复用权限审计 | 已完成 |
 | 部署与安全 | Bearer 鉴权、角色权限与按令牌隔离租户 | 已完成 |
 | 评测与运营 | 结构化追踪、轨迹回放、基准门禁、指标与兼容矩阵 | 已完成 |
 
-当前边界：MCP 服务端聚焦 tools 能力与 stdio/HTTP 两种传输（`resources/list`、`prompts/list` 返回空列表，无状态）；Delphi/Lazarus 桌面外壳、跨机分布式任务队列与容器级沙箱尚未纳入；离线冒烟基准覆盖工具链路，真实模型用例可继续补充。
+当前边界：MCP 服务端聚焦 tools 能力与 stdio/HTTP 两种传输（`resources/list`、`prompts/list` 返回空列表，无状态）；多轮会话暂以 JSON 持久化和任务轮询交互，未提供 SSE 流式对话渲染；Delphi/Lazarus 桌面外壳、跨机分布式任务队列与容器级沙箱尚未纳入；离线冒烟基准覆盖工具链路，真实模型用例可继续补充。
 
 ---
 
@@ -515,7 +516,7 @@ flowchart TB
 >
 > **pasAgent HTTP 中转站**：`src/relay_server.py` 对客户端保持与本地模型服务一致的 OpenAI 兼容协议，上游可同时接本地模型、DeepSeek、OpenAI 与自定义端点，支持结构化输出、多模态图片、客户端 tools 透传、服务端 MCP 工具循环，以及超时重试、多模型 fallback、按 provider 限流与令牌统计（`/v1/stats`）；可通过 `--hub-config` 接入应用中枢的完整连接器、权限策略与能力清单；说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)。
 
-> **pasAgent 应用中枢**：`src/pasagent_hub.py` + `src/hub_runtime.py` 把模型、工具、权限审计、项目规则、长期记忆、计划清单、LingoFuse 语言桥和通用 MCP 连接器（stdio 与 Streamable HTTP，支持 JSON/SSE 响应）组装为可配置的应用中枢。已具备第三阶段安全与可靠执行能力：工作区外写入默认拒绝与二次确认、Shell 命令白名单、进程级隔离执行、文件写入检查点与回滚（`--checkpoints` / `--rollback`）、`env:`/`file:` 密钥引用与清单脱敏、细粒度 `allow`/`ask`/`deny` 审批规则；第四阶段新增任务编排与多智能体：持久化任务记录与审计（`.pasagent/tasks`、`.pasagent/orchestration.jsonl`）、后台任务与取消/恢复、命名子智能体与工具子集、工作流 DAG（并行就绪节点、模板变量、失败恢复跳过已成功节点）、本地智能体并行只读工具调用，以及 interval/once/event 触发器与可启停调度器（`--workflows`、`--run-workflow`、`--spawn-agent`、`--list-tasks`、`--cancel-task`、`--resume-task`、`--triggers`、`--emit-event`、`--watch-triggers`）；同时提供 `--health` 连接器健康检查与 `/reload` 配置热重载。第五阶段新增多端交互与部署：进程内终端控制台 `src/hub_tui.py`（总览、对话、任务、工作流、触发器、检查点与热重载），仅依赖 Python 标准库的 HTTP API 与 Web 控制台 `src/hub_server.py` 及 `src/console_assets/`，以及 `deployment` 配置段的监听地址、Bearer 令牌鉴权（`viewer` / `operator` / `admin` 角色）和按令牌隔离的租户运行时；`--no-auth` 仅允许回环地址，非回环部署必须启用鉴权。第六阶段新增评测与运营：`src/hub_eval.py` 提供结构化追踪、任务轨迹回放与一致性校验、JSON 基准套件与回归门禁（`--benchmark` / `--benchmark-baseline` / `--no-gate`）、按智能体/工作流/模型/日期聚合的成功率、耗时、令牌与定价成本报表（`--metrics`）、连接器兼容矩阵（`--compat-matrix`）以及 `--trace-task`、`--replay-task` 入口，并新增 HTTP API `/api/metrics`、`/api/compat-matrix`、`/api/tasks/<id>/replay`、`/api/traces/<id>` 与 TUI `metrics`、`compat`、`trace`、`replay` 命令；`AgentResult` 与工作流结果保留模型用量并计入成本，仓内 `benchmarks/hub_smoke.json` 可在无模型环境直接跑通离线冒烟门禁。第七阶段新增 MCP 服务端：`src/hub_mcp_server.py` 与 `hub_server.py` 的 `POST /mcp` 支持 stdio 与 HTTP 两种传输，向外部 MCP 客户端暴露中枢已注册的内置、LingoFuse、MCP 与编排工具，调用统一经过权限策略、审批、审计与租户隔离；标准输入输出入口为 `--mcp-server` 或 `src/hub_mcp_server.py`，能力清单新增 `mcp_server` 摘要段并升到 `0.9.0`。通过 `ConnectorDescriptor` 与 `CapabilityManifest` 支持未来扩展几十种编程语言而不改主循环。架构规划与扩展契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)，示例配置见 [`pasagent.hub.example.json`](pasagent.hub.example.json)。
+> **pasAgent 应用中枢**：`src/pasagent_hub.py` + `src/hub_runtime.py` 把模型、工具、权限审计、项目规则、长期记忆、计划清单、LingoFuse 语言桥和通用 MCP 连接器（stdio 与 Streamable HTTP，支持 JSON/SSE 响应）组装为可配置的应用中枢。已具备第三阶段安全与可靠执行能力：工作区外写入默认拒绝与二次确认、Shell 命令白名单、进程级隔离执行、文件写入检查点与回滚（`--checkpoints` / `--rollback`）、`env:`/`file:` 密钥引用与清单脱敏、细粒度 `allow`/`ask`/`deny` 审批规则；第四阶段新增任务编排与多智能体：持久化任务记录与审计（`.pasagent/tasks`、`.pasagent/orchestration.jsonl`）、后台任务与取消/恢复、命名子智能体与工具子集、工作流 DAG（并行就绪节点、模板变量、失败恢复跳过已成功节点）、本地智能体并行只读工具调用，以及 interval/once/event 触发器与可启停调度器（`--workflows`、`--run-workflow`、`--spawn-agent`、`--list-tasks`、`--cancel-task`、`--resume-task`、`--triggers`、`--emit-event`、`--watch-triggers`）；同时提供 `--health` 连接器健康检查与 `/reload` 配置热重载。第五阶段新增多端交互与部署：进程内终端控制台 `src/hub_tui.py`（总览、对话、任务、工作流、触发器、检查点与热重载），仅依赖 Python 标准库的 HTTP API 与 Web 控制台 `src/hub_server.py` 及 `src/console_assets/`，以及 `deployment` 配置段的监听地址、Bearer 令牌鉴权（`viewer` / `operator` / `admin` 角色）和按令牌隔离的租户运行时；`--no-auth` 仅允许回环地址，非回环部署必须启用鉴权。第六阶段新增评测与运营：`src/hub_eval.py` 提供结构化追踪、任务轨迹回放与一致性校验、JSON 基准套件与回归门禁（`--benchmark` / `--benchmark-baseline` / `--no-gate`）、按智能体/工作流/模型/日期聚合的成功率、耗时、令牌与定价成本报表（`--metrics`）、连接器兼容矩阵（`--compat-matrix`）以及 `--trace-task`、`--replay-task` 入口，并新增 HTTP API `/api/metrics`、`/api/compat-matrix`、`/api/tasks/<id>/replay`、`/api/traces/<id>` 与 TUI `metrics`、`compat`、`trace`、`replay` 命令；`AgentResult` 与工作流结果保留模型用量并计入成本，仓内 `benchmarks/hub_smoke.json` 可在无模型环境直接跑通离线冒烟门禁。第七阶段新增 MCP 服务端：`src/hub_mcp_server.py` 与 `hub_server.py` 的 `POST /mcp` 支持 stdio 与 HTTP 两种传输，向外部 MCP 客户端暴露中枢已注册的内置、LingoFuse、MCP 与编排工具，调用统一经过权限策略、审批、审计与租户隔离；标准输入输出入口为 `--mcp-server` 或 `src/hub_mcp_server.py`，能力清单新增 `mcp_server` 摘要段并升到 `0.9.0`。第八阶段新增持久化多轮会话：`src/hub_sessions.py` 把每个会话保存为工作区 `.pasagent/sessions/<session_id>.json`，保留 OpenAI 风格消息历史、标题、子智能体、轮次与更新时间，图片内容落盘前自动剥离；`Orchestrator.submit_chat` 将每轮消息纳入任务记录与审计，支持失败恢复；`hub_server.py` 提供 `/api/sessions` 列表/创建、`/api/sessions/<id>` 读取/重命名/删除、`/api/sessions/<id>/clear` 与 `/api/sessions/<id>/messages`，`/api/chat` 也可携带 `session_id` 复用会话；Web 控制台对话页可新建、切换、清空、删除会话并加载历史。能力清单升到 `0.10.0`，新增 `chat_sessions` 摘要段。通过 `ConnectorDescriptor` 与 `CapabilityManifest` 支持未来扩展几十种编程语言而不改主循环。架构规划与扩展契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)，示例配置见 [`pasagent.hub.example.json`](pasagent.hub.example.json)。
 
 ---
 
@@ -582,7 +583,7 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 
 **[`relay_server`](src/relay_server.py)**：🔀 **pasAgent HTTP 中转站**（对客户端统一协议，可接本地模型、DeepSeek、OpenAI，支持结构化输出、多模态、MCP 工具循环，以及超时重试、fallback、限流与令牌统计）；需要统一模型中转与多 provider 路由的你（使用说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)）。
 
-**[`pasagent_hub`](src/pasagent_hub.py)**：🧭 **pasAgent 应用中枢**（统一配置、模型/工具/MCP 与 LingoFuse 连接器、权限审计、检查点、记忆与计划、任务编排、工作流、触发器、多端接口、MCP 服务端与评测运营）；把 pasAgent 作为长期应用中枢运行与扩展的你（架构契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)）。
+**[`pasagent_hub`](src/pasagent_hub.py)**：🧭 **pasAgent 应用中枢**（统一配置、模型/工具/MCP 与 LingoFuse 连接器、权限审计、检查点、持久化多轮会话、记忆与计划、任务编排、工作流、触发器、多端接口、MCP 服务端与评测运营）；把 pasAgent 作为长期应用中枢运行与扩展的你（架构契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)）。
 
 ### 开发工具
 

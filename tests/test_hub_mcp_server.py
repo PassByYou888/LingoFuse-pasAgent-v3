@@ -125,7 +125,7 @@ class HubMCPServerTests(unittest.TestCase):
     # ------------------------------------------------------------- manifest
     def test_manifest_declares_mcp_server_capability(self):
         manifest = self.config.manifest()
-        self.assertEqual(manifest["hub_version"], "0.9.0")
+        self.assertEqual(manifest["hub_version"], "0.10.0")
         self.assertIn("mcp-server", manifest["interfaces"])
         self.assertIn("http-api", manifest["interfaces"])
         mcp_server = manifest["mcp_server"]
@@ -156,7 +156,7 @@ class HubMCPServerTests(unittest.TestCase):
         self.assertEqual(init["id"], 1)
         result = init["result"]
         self.assertEqual(result["protocolVersion"], "2024-11-05")
-        self.assertEqual(result["serverInfo"], {"name": "pasagent-hub", "version": "0.9.0"})
+        self.assertEqual(result["serverInfo"], {"name": "pasagent-hub", "version": "0.10.0"})
         self.assertFalse(result["capabilities"]["tools"]["listChanged"])
         self.assertIn("tools/list", result["instructions"])
 

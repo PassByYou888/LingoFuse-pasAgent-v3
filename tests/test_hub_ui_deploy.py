@@ -451,7 +451,7 @@ class Phase5DeploymentTests(unittest.TestCase):
         tools = self._http("GET", "/api/tools", token=OPERATOR_TOKEN).json()["tools"]
         self.assertTrue(any("name" in item for item in tools))
         manifest = self._http("GET", "/api/manifest", token=OPERATOR_TOKEN).json()
-        self.assertEqual(manifest["hub_version"], "0.9.0")
+        self.assertEqual(manifest["hub_version"], "0.10.0")
         self.assertEqual(manifest["deployment"]["token_count"], 3)
 
         triggers = self._http("GET", "/api/triggers", token=OPERATOR_TOKEN).json()["triggers"]
