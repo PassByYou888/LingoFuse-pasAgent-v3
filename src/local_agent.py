@@ -744,8 +744,12 @@ class LocalAgent:
         client: Optional[OpenAICompatibleClient] = None,
         registry: Optional[ToolRegistry] = None,
         session: Optional[AgentSession] = None,
+        policy: Optional[Any] = None,
+        context: Optional[Any] = None,
     ) -> None:
         self.config = config
+        self.policy = policy
+        self.context = context
         self.workspace = Path(config.workspace).expanduser().resolve()
         if not self.workspace.exists() or not self.workspace.is_dir():
             raise AgentError(f"工作区不存在或不是目录：{config.workspace}")
@@ -970,11 +974,21 @@ class LocalAgent:
         for step_idx in range(max_steps):
             steps = step_idx + 1
             is_last_step = step_idx == max_steps - 1
-            self.session.trim(self.config.max_history_chars)
-            messages: List[Dict[str, Any]] = [
-                {"role": "system", "content": self.system_prompt},
-                *self.session.messages,
-            ]
+            if self.context is not None:
+                system_prompt = self.context.build_system_prompt(
+                    self.system_prompt, user_text
+                )
+                messages = self.context.build_messages(
+                    system_prompt,
+                    self.session.messages,
+                    self.config.max_history_chars,
+                )
+            else:
+                self.session.trim(self.config.max_history_chars)
+                messages = [
+                    {"role": "system", "content": self.system_prompt},
+                    *self.session.messages,
+                ]
             effective_messages = messages
             effective_response_format: Optional[Dict[str, Any]] = None
             if self.config.response_format:
@@ -1100,7 +1114,9 @@ class LocalAgent:
                     }
                 else:
                     total_tool_calls += 1
-                    tool_result = self.registry.call(name, args)
+                    tool_result = self.registry.call(
+                        name, args, policy=self.policy
+                    )
                 result_text = tool_result_to_text(
                     tool_result,
                     self.config.max_tool_result_chars,

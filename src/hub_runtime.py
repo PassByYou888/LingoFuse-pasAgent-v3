@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Runtime assembler for the pasAgent application hub.
+
+HubRuntime turns a declarative HubConfig into a runnable LocalAgent with
+permission policy, project rules, memory, plan tools, LingoFuse language
+connectors and generic MCP stdio servers.  Future language connectors plug in
+through the same ToolSpec/ConnectorDescriptor contracts.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from agent_tools import (
+    ToolRegistry,
+    add_mcp_tools,
+    register_builtin_tools,
+)
+from hub_config import HubConfig
+from hub_context import HubContext
+from hub_mcp import add_stdio_mcp_tools
+from hub_policy import PermissionPolicy
+from local_agent import AgentConfig, LocalAgent
+
+
+class HubRuntime:
+    """Build and own all hub components for one configuration."""
+
+    def __init__(
+        self,
+        config: HubConfig,
+        *,
+        policy: Optional[PermissionPolicy] = None,
+        registry: Optional[ToolRegistry] = None,
+        client: Optional[Any] = None,
+        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], bool]] = None,
+    ) -> None:
+        self.config = config
+        self.policy = policy or PermissionPolicy(
+            str(config.agent.get("permission_mode") or "standard"),
+            audit_file=config.audit_file,
+            approval_callback=approval_callback,
+            workspace=config.workspace,
+        )
+        self.memory, self.plan = config.build_context_objects()
+        self.context = HubContext(
+            config.workspace,
+            rule_names=config.rules,
+            memory=self.memory,
+            plan=self.plan,
+            max_rule_chars=int(config.context_settings.get("max_rule_chars") or 12000),
+        )
+        self.client = client
+        self.registry = registry if registry is not None else self._build_registry()
+        self.mcp_infos: List[Dict[str, Any]] = []
+        self.lingofuse_info: Optional[Dict[str, Any]] = None
+        self.agent: Optional[LocalAgent] = None
+
+    def _build_registry(self) -> ToolRegistry:
+        registry = ToolRegistry()
+        builtin = self.config.builtin
+        if builtin.get("enabled", True):
+            register_builtin_tools(
+                registry,
+                self.config.workspace,
+                allow_write=bool(builtin.get("allow_write", True)),
+                allow_python=bool(builtin.get("allow_python", False)),
+                allow_shell=bool(builtin.get("allow_shell", False)),
+            )
+        if self.plan is not None:
+            self.plan.plan_tools(registry)
+        if self.memory is not None:
+            self.memory.memory_tools(registry)
+
+        if self.config.lingofuse_enabled():
+            lf = self.config.lingofuse
+            timeout_ms = int(lf.get("timeout_ms") or 5000)
+            if str(lf.get("mode") or "auto").lower() == "auto":
+                timeout_ms = min(timeout_ms, 1500)
+            language = str(lf.get("language") or "pascal")
+            try:
+                info = add_mcp_tools(
+                    registry,
+                    endpoint=str(lf.get("endpoint") or "ipc:agent"),
+                    timeout_ms=timeout_ms,
+                    reg_agent_app_name=str(lf.get("reg_agent_app") or "local_agent"),
+                    tool_provider_app=str(lf.get("tool_provider_app") or "agent_main_app"),
+                    agent_main_api=str(lf.get("agent_main_api") or "agent_main"),
+                    agent_log_api=str(lf.get("agent_log_api") or "agent_log"),
+                    language=language,
+                    connector=f"lingofuse:{language}",
+                    risk=str(lf.get("risk") or "execute"),
+                )
+            except Exception as exc:
+                info = {
+                    "ok": False,
+                    "connected": False,
+                    "middleware": None,
+                    "registered": [],
+                    "skipped": [],
+                    "warning": f"未连接 LingoFuse 工具提供者：{exc}",
+                }
+            self.lingofuse_info = info
+
+        for server in self.config.mcp_servers:
+            if not server.get("enabled", True):
+                continue
+            info = add_stdio_mcp_tools(
+                registry, server, base_dir=self.config.base_dir
+            )
+            self.mcp_infos.append(info)
+        return registry
+
+    def build_agent(self) -> LocalAgent:
+        if self.agent is not None:
+            return self.agent
+        cfg = self.config
+        agent = cfg.agent
+        session_file = agent.get("session_file") or ""
+        trace_file = agent.get("trace_file") or ""
+        if session_file and not Path(session_file).expanduser().is_absolute():
+            session_file = str((cfg.workspace / session_file).resolve())
+        if trace_file and not Path(trace_file).expanduser().is_absolute():
+            trace_file = str((cfg.workspace / trace_file).resolve())
+        response_format = agent.get("response_format")
+        if not isinstance(response_format, dict):
+            response_format = None
+        agent_config = AgentConfig(
+            backend_url=str(agent.get("backend_url") or ""),
+            model=str(agent.get("model") or ""),
+            api_key=str(agent.get("api_key") or ""),
+            provider=str(agent.get("provider") or "local"),
+            vision_override=agent.get("vision_override"),
+            timeout=int(agent.get("timeout") or 300),
+            profile=str(agent.get("profile") or "general"),
+            system_prompt=str(agent.get("system_prompt") or ""),
+            workspace=str(cfg.workspace),
+            enable_tools=bool(agent.get("enable_tools", True)),
+            read_only=not bool(cfg.builtin.get("allow_write", True)),
+            allow_python=bool(cfg.builtin.get("allow_python", False)),
+            allow_shell=bool(cfg.builtin.get("allow_shell", False)),
+            enable_mcp=False,
+            mcp_mode="off",
+            max_steps=int(agent.get("max_steps") or 8),
+            max_tool_calls=int(agent.get("max_tool_calls") or 30),
+            max_tool_result_chars=int(agent.get("max_tool_result_chars") or 12000),
+            max_history_chars=int(agent.get("max_history_chars") or 180000),
+            temperature=agent.get("temperature"),
+            max_tokens=agent.get("max_tokens"),
+            response_format=response_format,
+            image_detail=str(agent.get("image_detail") or "auto"),
+            session_file=str(session_file),
+            persist_images=bool(agent.get("persist_images", False)),
+            trace_file=str(trace_file),
+            json_output=bool(agent.get("json_output", False)),
+            show_thinking=bool(agent.get("show_thinking", False)),
+        )
+        self.agent = LocalAgent(
+            agent_config,
+            client=self.client,
+            registry=self.registry,
+            policy=self.policy,
+            context=self.context,
+        )
+        if self.lingofuse_info is not None:
+            self.agent.mcp_info = self.lingofuse_info
+        return self.agent
+
+    def manifest(self) -> Dict[str, Any]:
+        data = self.config.manifest(self.policy)
+        data["diagnostics"] = {
+            "lingofuse": {
+                "ok": bool((self.lingofuse_info or {}).get("ok")) if self.lingofuse_info else False,
+                "connected": bool((self.lingofuse_info or {}).get("connected")) if self.lingofuse_info else False,
+                "warning": (self.lingofuse_info or {}).get("warning", ""),
+                "registered": list((self.lingofuse_info or {}).get("registered") or []),
+            } if self.lingofuse_info is not None else None,
+            "mcp_servers": [
+                {
+                    "id": info.get("id"),
+                    "ok": info.get("ok"),
+                    "connected": info.get("connected"),
+                    "registered": list(info.get("registered") or []),
+                    "error": info.get("error", ""),
+                }
+                for info in self.mcp_infos
+            ],
+        }
+        return data
+
+    def list_tools(self) -> List[Dict[str, Any]]:
+        result: List[Dict[str, Any]] = []
+        for name, spec in sorted(self.registry.tools.items()):
+            result.append({
+                "name": name,
+                "description": spec.description,
+                "source": spec.source,
+                "risk": spec.risk,
+                "connector": spec.connector,
+                "language": spec.language,
+                "requires_approval": bool(spec.requires_approval),
+            })
+        return result
+
+    def close(self) -> None:
+        if self.agent is not None:
+            try:
+                self.agent.close()
+            except Exception:
+                pass
+        for info in self.mcp_infos:
+            client = info.get("client")
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        mw = (self.lingofuse_info or {}).get("middleware")
+        if mw is not None:
+            try:
+                mw.shutdown()
+            except Exception:
+                pass

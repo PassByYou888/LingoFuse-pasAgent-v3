@@ -61,6 +61,10 @@ class ToolSpec:
     parameters: Dict[str, Any]
     handler: Callable[[Dict[str, Any]], Any]
     source: str = "builtin"
+    risk: str = "read"
+    connector: str = "builtin"
+    language: str = ""
+    requires_approval: bool = False
 
 
 def _json_schema(properties: Optional[Dict[str, Any]] = None,
@@ -139,12 +143,27 @@ class ToolRegistry:
             })
         return result
 
-    def call(self, name: str, arguments: Dict[str, Any]) -> Any:
+    def call(
+        self,
+        name: str,
+        arguments: Dict[str, Any],
+        *,
+        policy: Any = None,
+    ) -> Any:
         spec = self._tools.get(name)
         if spec is None:
             return {"ok": False, "error": f"未知工具：{name}"}
         if not isinstance(arguments, dict):
             return {"ok": False, "error": "工具参数必须是 JSON 对象"}
+        if policy is not None:
+            decision = policy.authorize_tool(spec, arguments)
+            if not decision.allowed:
+                return {
+                    "ok": False,
+                    "error": decision.reason,
+                    "permission_action": decision.action,
+                    "risk": decision.risk,
+                }
         try:
             result = spec.handler(arguments)
         except Exception as exc:
@@ -493,6 +512,9 @@ def register_builtin_tools(
                 "append": {"type": "boolean", "description": "是否追加，默认 false"},
             }, ["path", "content"]),
             handler=write_text_file,
+            risk="write",
+            connector="builtin",
+            language="python",
         ))
     registry.register(ToolSpec(
         name="search_text",
@@ -523,6 +545,10 @@ def register_builtin_tools(
                 "timeout_sec": {"type": "integer", "description": "超时秒数，默认 30"},
             }, ["code"]),
             handler=run_python,
+            risk="execute",
+            connector="builtin",
+            language="python",
+            requires_approval=True,
         ))
     if allow_shell:
         registry.register(ToolSpec(
@@ -533,6 +559,10 @@ def register_builtin_tools(
                 "timeout_sec": {"type": "integer", "description": "超时秒数，默认 30"},
             }, ["command"]),
             handler=run_command,
+            risk="execute",
+            connector="builtin",
+            language="python",
+            requires_approval=True,
         ))
 
 
@@ -596,6 +626,9 @@ def add_mcp_tools(
     tool_provider_app: str = "agent_main_app",
     agent_main_api: str = "agent_main",
     agent_log_api: str = "agent_log",
+    language: str = "pascal",
+    connector: str = "",
+    risk: str = "execute",
 ) -> Dict[str, Any]:
     """Attach existing LingoFuse/Pascal tools through LanguageMiddleware.
 
@@ -642,7 +675,7 @@ def add_mcp_tools(
         elif "type" not in params:
             params = {"type": "object", **params}
         description = str(item.get("description") or "")
-        description = f"[MCP/Pascal] {description}".strip()
+        description = f"[MCP/{language}] {description}".strip()
 
         def make_handler(raw: str):
             def handler(args: Dict[str, Any]) -> Any:
@@ -659,6 +692,9 @@ def add_mcp_tools(
             parameters=params,
             handler=make_handler(raw_name),
             source="mcp",
+            risk=risk,
+            connector=connector or f"lingofuse:{language}",
+            language=language,
         ))
         existing.add(name)
         registered.append(name)
