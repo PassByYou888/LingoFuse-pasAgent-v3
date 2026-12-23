@@ -219,3 +219,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Pascal build and probe outputs
+src/*.exe
+src/*.pdb
+src/**/*.o
+src/**/*.ppu
