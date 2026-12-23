@@ -29,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--manifest", action="store_true", help="输出能力清单 JSON")
     action.add_argument("--check", action="store_true", help="校验配置并输出诊断")
     action.add_argument("--list-tools", action="store_true", help="加载连接器并列出工具")
+    action.add_argument("--health", action="store_true", help="检查连接器健康状态")
     action.add_argument("--prompt", help="执行单轮任务")
     action.add_argument("--interactive", action="store_true", help="进入多轮交互模式")
     parser.add_argument("--image", action="append", default=[], help="随 --prompt 发送的图片路径，可重复")
@@ -58,7 +59,10 @@ def _load_config(path: str) -> HubConfig:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not (args.manifest or args.check or args.list_tools or args.prompt is not None or args.interactive):
+    if not (
+        args.manifest or args.check or args.list_tools or args.health
+        or args.prompt is not None or args.interactive
+    ):
         parser.print_help()
         return 2
     config = _load_config(args.config)
@@ -89,6 +93,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0
 
+        if args.health:
+            report = runtime.health()
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report.get("ok") else 1
+
         agent = runtime.build_agent()
         if args.show_thinking:
             def on_event(event: Dict[str, Any]) -> None:
@@ -107,7 +116,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(f"错误：{result.error}", file=sys.stderr)
             return 0 if result.ok else 1
 
-        print("pasAgent Hub 交互模式；输入 exit 或 quit 退出。")
+        print("pasAgent Hub 交互模式；输入 exit 或 quit 退出，/health 查看连接器，/reload 热重载配置。")
         while True:
             try:
                 text = input("你> ").strip()
@@ -118,6 +127,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 continue
             if text.lower() in ("exit", "quit", "退出"):
                 break
+            if text.lower() in ("/health", "health", "/状态"):
+                print(json.dumps(runtime.health(), ensure_ascii=False, indent=2))
+                continue
+            if text.lower() in ("/reload", "reload", "/重载"):
+                try:
+                    report = runtime.reload()
+                    agent = runtime.build_agent()
+                    print("配置已重载。")
+                    print(json.dumps(report, ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"重载失败：{exc}", file=sys.stderr)
+                continue
             result = agent.run_turn(text, None, on_event=on_event)
             if args.json:
                 print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))

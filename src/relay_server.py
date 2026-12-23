@@ -33,6 +33,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
@@ -137,6 +138,7 @@ class RelayConfig:
     mcp_tool_provider_app: str = "agent_main_app"
     mcp_agent_main_api: str = "agent_main"
     mcp_agent_log_api: str = "agent_log"
+    hub_config: str = ""
     max_steps: int = DEFAULT_MAX_STEPS
     max_tool_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS
     server_api_key: str = ""
@@ -155,6 +157,8 @@ class RelayService:
         self.env = env if env is not None else os.environ
         self.registry: ToolRegistry = registry if registry is not None else ToolRegistry()
         self.mcp_info: Optional[Dict[str, Any]] = None
+        self.hub_runtime: Optional[Any] = None
+        self.policy: Optional[Any] = None
         if registry is not None:
             names = [n for n in self.registry.names()]
             self.mcp_info = {
@@ -163,6 +167,26 @@ class RelayService:
                 "registered": names,
                 "skipped": [],
                 "warning": "" if names else "注入的 MCP registry 为空",
+            }
+        elif config.hub_config:
+            from hub_config import HubConfig
+            from hub_runtime import HubRuntime
+            hub_path = Path(config.hub_config).expanduser()
+            hub_runtime = HubRuntime(
+                HubConfig.load(hub_path),
+                approval_callback=lambda *_: False,
+            )
+            self.hub_runtime = hub_runtime
+            self.registry = hub_runtime.registry
+            self.policy = hub_runtime.policy
+            health = hub_runtime.health()
+            names = sorted(self.registry.names())
+            self.mcp_info = {
+                "ok": bool(health.get("ok")),
+                "connected": True,
+                "registered": names,
+                "skipped": [],
+                "warning": "" if health.get("ok") else "Hub 存在不可用连接器，详见 hub 诊断",
             }
         elif config.mcp_mode != "off":
             timeout_ms = min(config.mcp_timeout_ms, 1500) if config.mcp_mode == "auto" else config.mcp_timeout_ms
@@ -184,10 +208,13 @@ class RelayService:
                     "skipped": [],
                     "warning": f"未连接 MCP 工具提供者：{exc}",
                 }
-        self.mcp_tool_names = {
-            spec.name for spec in self.registry.tools.values()
-            if spec.source == "mcp"
-        }
+        if self.hub_runtime is not None:
+            self.mcp_tool_names = set(self.registry.names())
+        else:
+            self.mcp_tool_names = {
+                spec.name for spec in self.registry.tools.values()
+                if spec.source == "mcp"
+            }
         self.providers: Dict[str, ProviderRuntime] = {}
         self._build_providers()
         if self.config.default_provider not in self.providers:
@@ -331,7 +358,7 @@ class RelayService:
                 "config_error": runtime.config_error,
                 "capabilities": runtime.caps.to_dict(),
             }
-        return {
+        data: Dict[str, Any] = {
             "ok": True,
             "service": "pasAgent relay",
             "version": VERSION,
@@ -339,6 +366,9 @@ class RelayService:
             "providers": providers,
             "mcp": self._mcp_public_status(),
         }
+        if self.hub_runtime is not None:
+            data["hub"] = self.hub_runtime.manifest()
+        return data
 
     def _mcp_public_status(self) -> Dict[str, Any]:
         info = self.mcp_info or {}
@@ -558,7 +588,7 @@ class RelayService:
                     if total_calls > max_steps * 10:
                         result = {"ok": False, "error": "中转站 MCP 工具调用预算已用尽"}
                     else:
-                        result = self.registry.call(name, args)
+                        result = self.registry.call(name, args, policy=self.policy)
                 result_text = tool_result_to_text(result, self.config.max_tool_result_chars)
                 messages.append({
                     "role": "tool",
@@ -786,6 +816,13 @@ class RelayService:
 
     def close(self) -> None:
         with self._close_lock:
+            if self.hub_runtime is not None:
+                try:
+                    self.hub_runtime.close()
+                except Exception:
+                    pass
+                self.hub_runtime = None
+                return
             mw = (self.mcp_info or {}).get("middleware") if self.mcp_info else None
             if mw is not None:
                 try:
@@ -1066,6 +1103,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mcp-tool-provider-app", default="agent_main_app")
     parser.add_argument("--mcp-agent-main-api", default="agent_main")
     parser.add_argument("--mcp-agent-log-api", default="agent_log")
+    parser.add_argument("--hub-config", default="", help="可选：pasAgent Hub 配置文件路径，接入 Hub 能力清单与工具")
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--max-tool-result-chars", type=int, default=DEFAULT_MAX_TOOL_RESULT_CHARS)
     parser.add_argument(
@@ -1123,6 +1161,7 @@ def config_from_args(args: argparse.Namespace) -> RelayConfig:
         mcp_tool_provider_app=args.mcp_tool_provider_app,
         mcp_agent_main_api=args.mcp_agent_main_api,
         mcp_agent_log_api=args.mcp_agent_log_api,
+        hub_config=args.hub_config or "",
         max_steps=args.max_steps,
         max_tool_result_chars=args.max_tool_result_chars,
         server_api_key=args.server_api_key,

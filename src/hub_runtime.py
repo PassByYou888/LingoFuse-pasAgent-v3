@@ -20,7 +20,7 @@ from agent_tools import (
 )
 from hub_config import HubConfig
 from hub_context import HubContext
-from hub_mcp import add_stdio_mcp_tools
+from hub_mcp import add_http_mcp_tools, add_stdio_mcp_tools
 from hub_policy import PermissionPolicy
 from local_agent import AgentConfig, LocalAgent
 
@@ -53,10 +53,10 @@ class HubRuntime:
             max_rule_chars=int(config.context_settings.get("max_rule_chars") or 12000),
         )
         self.client = client
-        self.registry = registry if registry is not None else self._build_registry()
         self.mcp_infos: List[Dict[str, Any]] = []
         self.lingofuse_info: Optional[Dict[str, Any]] = None
         self.agent: Optional[LocalAgent] = None
+        self.registry = registry if registry is not None else self._build_registry()
 
     def _build_registry(self) -> ToolRegistry:
         registry = ToolRegistry()
@@ -107,9 +107,13 @@ class HubRuntime:
         for server in self.config.mcp_servers:
             if not server.get("enabled", True):
                 continue
-            info = add_stdio_mcp_tools(
-                registry, server, base_dir=self.config.base_dir
-            )
+            transport = str(server.get("transport") or "stdio").lower()
+            if transport == "http":
+                info = add_http_mcp_tools(registry, server)
+            else:
+                info = add_stdio_mcp_tools(
+                    registry, server, base_dir=self.config.base_dir
+                )
             self.mcp_infos.append(info)
         return registry
 
@@ -180,6 +184,7 @@ class HubRuntime:
             "mcp_servers": [
                 {
                     "id": info.get("id"),
+                    "transport": info.get("transport", "mcp-stdio"),
                     "ok": info.get("ok"),
                     "connected": info.get("connected"),
                     "registered": list(info.get("registered") or []),
@@ -189,6 +194,149 @@ class HubRuntime:
             ],
         }
         return data
+
+    def health(self) -> Dict[str, Any]:
+        """Return per-connector health for builtin, LingoFuse and MCP servers."""
+        connectors: List[Dict[str, Any]] = []
+        failures = 0
+        builtin_enabled = bool(self.config.builtin.get("enabled", True))
+        connectors.append({
+            "id": "builtin",
+            "kind": "builtin",
+            "language": "python",
+            "enabled": builtin_enabled,
+            "status": "up" if builtin_enabled else "disabled",
+            "ok": True,
+            "registered": sorted(
+                name for name, spec in self.registry.tools.items()
+                if spec.source == "builtin"
+            ),
+        })
+        lf_language = str(self.config.lingofuse.get("language") or "pascal")
+        if self.config.lingofuse_enabled():
+            info = self.lingofuse_info or {}
+            ok = bool(info.get("ok") or info.get("connected"))
+            if not ok:
+                failures += 1
+            connectors.append({
+                "id": f"lingofuse:{lf_language}",
+                "kind": "lingofuse",
+                "language": lf_language,
+                "enabled": True,
+                "status": "up" if ok else "down",
+                "ok": ok,
+                "connected": bool(info.get("connected")),
+                "registered": list(info.get("registered") or []),
+                "error": str(info.get("warning") or info.get("error") or ""),
+            })
+        else:
+            connectors.append({
+                "id": f"lingofuse:{lf_language}",
+                "kind": "lingofuse",
+                "language": lf_language,
+                "enabled": False,
+                "status": "disabled",
+                "ok": True,
+                "registered": [],
+            })
+        info_by_id = {str(i.get("id")): i for i in self.mcp_infos}
+        for server in self.config.mcp_servers:
+            server_id = str(server.get("id"))
+            enabled = bool(server.get("enabled", True))
+            transport = str(server.get("transport") or "stdio")
+            kind = "mcp-http" if transport == "http" else "mcp-stdio"
+            language = str(server.get("language") or "agnostic")
+            if not enabled:
+                connectors.append({
+                    "id": server_id,
+                    "kind": kind,
+                    "language": language,
+                    "enabled": False,
+                    "status": "disabled",
+                    "ok": True,
+                    "registered": [],
+                })
+                continue
+            info = info_by_id.get(server_id)
+            if info is None:
+                connectors.append({
+                    "id": server_id,
+                    "kind": kind,
+                    "language": language,
+                    "enabled": True,
+                    "status": "unknown",
+                    "ok": True,
+                    "registered": [],
+                })
+                continue
+            ok = bool(info.get("ok"))
+            if not ok:
+                failures += 1
+            connectors.append({
+                "id": server_id,
+                "kind": kind,
+                "language": language,
+                "enabled": True,
+                "status": "up" if ok else "down",
+                "ok": ok,
+                "connected": bool(info.get("connected")),
+                "registered": list(info.get("registered") or []),
+                "error": str(info.get("error") or ""),
+            })
+        return {
+            "ok": failures == 0,
+            "connectors": connectors,
+            "tools": len(self.registry.names()),
+            "manifest": self.config.manifest(self.policy),
+        }
+
+    @staticmethod
+    def _shutdown_components(
+        agent: Optional[LocalAgent],
+        mcp_infos: List[Dict[str, Any]],
+        lingofuse_info: Optional[Dict[str, Any]],
+    ) -> None:
+        if agent is not None:
+            try:
+                agent.close()
+            except Exception:
+                pass
+        for info in mcp_infos or []:
+            client = info.get("client")
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        mw = (lingofuse_info or {}).get("middleware")
+        if mw is not None:
+            try:
+                mw.shutdown()
+            except Exception:
+                pass
+
+    def reload(self) -> Dict[str, Any]:
+        """Reload HubConfig from disk, rebuild connectors and return health."""
+        new_config = HubConfig.load(self.config.path)
+        new_runtime = HubRuntime(
+            new_config,
+            approval_callback=self.policy.approval_callback,
+            client=self.client,
+        )
+        old_agent = self.agent
+        old_infos = self.mcp_infos
+        old_lf = self.lingofuse_info
+        self.config = new_runtime.config
+        self.policy = new_runtime.policy
+        self.memory = new_runtime.memory
+        self.plan = new_runtime.plan
+        self.context = new_runtime.context
+        self.registry = new_runtime.registry
+        self.mcp_infos = new_runtime.mcp_infos
+        self.lingofuse_info = new_runtime.lingofuse_info
+        self.agent = None
+        self._shutdown_components(old_agent, old_infos, old_lf)
+        return self.health()
 
     def list_tools(self) -> List[Dict[str, Any]]:
         result: List[Dict[str, Any]] = []
@@ -205,21 +353,4 @@ class HubRuntime:
         return result
 
     def close(self) -> None:
-        if self.agent is not None:
-            try:
-                self.agent.close()
-            except Exception:
-                pass
-        for info in self.mcp_infos:
-            client = info.get("client")
-            if client is not None:
-                try:
-                    client.close()
-                except Exception:
-                    pass
-        mw = (self.lingofuse_info or {}).get("middleware")
-        if mw is not None:
-            try:
-                mw.shutdown()
-            except Exception:
-                pass
+        self._shutdown_components(self.agent, self.mcp_infos, self.lingofuse_info)

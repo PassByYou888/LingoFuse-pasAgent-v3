@@ -4,7 +4,9 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +22,13 @@ from hub_context import (  # noqa: E402
     PlanStore,
     content_to_text,
 )
-from hub_mcp import StdioMCPClient, add_stdio_mcp_tools, _mcp_result_to_tool_result  # noqa: E402
+from hub_mcp import (  # noqa: E402
+    HttpMCPClient,
+    StdioMCPClient,
+    _mcp_result_to_tool_result,
+    add_http_mcp_tools,
+    add_stdio_mcp_tools,
+)
 from hub_policy import PermissionPolicy  # noqa: E402
 from hub_runtime import HubRuntime  # noqa: E402
 import pasagent_hub  # noqa: E402
@@ -347,8 +355,146 @@ for line in sys.stdin:
         self.assertIn("error", info)
 
 
+class MockMcpHttpHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    requests = []
+
+    def log_message(self, fmt, *args):
+        return
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        msg = json.loads(raw.decode("utf-8"))
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        type(self).requests.append({
+            "path": self.path,
+            "headers": headers,
+            "message": msg,
+        })
+        mid = msg.get("id")
+        method = msg.get("method")
+        if mid is None:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "mock-http", "version": "1"},
+            }
+        elif method == "tools/list":
+            result = {"tools": [{
+                "name": "echo",
+                "description": "Echo over HTTP",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                },
+            }]}
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            args = params.get("arguments") or {}
+            if params.get("name") == "echo":
+                result = {
+                    "content": [{"type": "text", "text": str(args.get("text", ""))}],
+                    "isError": False,
+                }
+            else:
+                result = {
+                    "content": [{"type": "text", "text": "unknown"}],
+                    "isError": True,
+                }
+        else:
+            result = {}
+        payload = json.dumps(
+            {"jsonrpc": "2.0", "id": mid, "result": result},
+            ensure_ascii=False,
+        )
+        if self.path.startswith("/sse"):
+            body = ("event: message\ndata: " + payload + "\n\n").encode("utf-8")
+            content_type = "text/event-stream"
+        else:
+            body = payload.encode("utf-8")
+            content_type = "application/json"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        if method == "initialize":
+            self.send_header("Mcp-Session-Id", "mock-session-42")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class MCPHttpTests(unittest.TestCase):
+    def setUp(self):
+        MockMcpHttpHandler.requests = []
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), MockMcpHttpHandler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_http_json_session_header_and_registry(self):
+        client = HttpMCPClient(
+            self.base + "/json",
+            headers={"X-Test": "1"},
+            timeout_s=5,
+        )
+        init = client.initialize()
+        self.assertIn("capabilities", init)
+        tools = client.list_tools()
+        self.assertEqual(tools[0]["name"], "echo")
+        result = client.call_tool("echo", {"text": "中文"})
+        converted = _mcp_result_to_tool_result(result)
+        self.assertTrue(converted["ok"])
+        self.assertEqual(converted["result"], "中文")
+        calls = MockMcpHttpHandler.requests
+        self.assertTrue(all(c["headers"].get("x-test") == "1" for c in calls))
+        init_index = next(i for i, c in enumerate(calls) if c["message"].get("method") == "initialize")
+        later = calls[init_index + 1:]
+        self.assertTrue(later)
+        self.assertTrue(all(c["headers"].get("mcp-session-id") == "mock-session-42" for c in later))
+
+        registry = ToolRegistry()
+        info = add_http_mcp_tools(registry, {
+            "id": "remote",
+            "transport": "http",
+            "url": self.base + "/json",
+            "language": "python",
+            "risk": "read",
+            "headers": {"X-Test": "1"},
+            "timeout_s": 5,
+        })
+        try:
+            self.assertTrue(info["ok"], info)
+            self.assertEqual(info["transport"], "mcp-http")
+            self.assertIn("mcp__remote__echo", registry.names())
+            called = registry.call("mcp__remote__echo", {"text": "hub"})
+            self.assertTrue(called["ok"])
+            self.assertEqual(called["result"], "hub")
+        finally:
+            if info.get("client") is not None:
+                info["client"].close()
+
+    def test_http_sse_response(self):
+        client = HttpMCPClient(self.base + "/sse", timeout_s=5)
+        self.assertIn("capabilities", client.initialize())
+        self.assertEqual(client.list_tools()[0]["name"], "echo")
+        result = client.call_tool("echo", {"text": "sse"})
+        converted = _mcp_result_to_tool_result(result)
+        self.assertTrue(converted["ok"])
+        self.assertEqual(converted["result"], "sse")
+
+
 class HubRuntimeAndCLITests(unittest.TestCase):
-    def _config(self, root: Path, **agent_overrides):
+    def _config(self, root: Path, mcp_servers=None, **agent_overrides):
         agent = {"provider": "local", "model": "fake-model", "permission_mode": "standard"}
         agent.update(agent_overrides)
         cfg_path = root / "pasagent.hub.json"
@@ -365,7 +511,7 @@ class HubRuntimeAndCLITests(unittest.TestCase):
             "sources": {
                 "builtin": {"enabled": True, "allow_write": True},
                 "lingofuse": {"enabled": False},
-                "mcp_servers": [],
+                "mcp_servers": list(mcp_servers or []),
             },
         }, ensure_ascii=False), encoding="utf-8")
         return cfg_path
@@ -441,6 +587,100 @@ class HubRuntimeAndCLITests(unittest.TestCase):
             self.assertEqual(code, 0)
             manifest = json.loads(buffer.getvalue())
             self.assertEqual(manifest["permission"]["mode"], "standard")
+
+    def test_runtime_health_reload_http_mcp_and_relay(self):
+        from relay_server import RelayConfig, RelayService
+
+        MockMcpHttpHandler.requests = []
+        mcp_server = ThreadingHTTPServer(("127.0.0.1", 0), MockMcpHttpHandler)
+        mcp_thread = threading.Thread(target=mcp_server.serve_forever, daemon=True)
+        mcp_thread.start()
+        url = f"http://127.0.0.1:{mcp_server.server_port}/json"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write(root / "PASAGENT.md", "规则：先检查连接器。")
+                server_one = {
+                    "id": "remote",
+                    "transport": "streamable-http",
+                    "url": url + "?token=secret",
+                    "language": "python",
+                    "risk": "read",
+                    "timeout_s": 5,
+                }
+                cfg_path = self._config(root, mcp_servers=[server_one])
+                cfg = HubConfig.load(cfg_path)
+                runtime = HubRuntime(cfg)
+                try:
+                    health = runtime.health()
+                    self.assertTrue(health["ok"], health)
+                    kinds = {c["id"]: c for c in health["connectors"]}
+                    self.assertEqual(kinds["remote"]["status"], "up")
+                    self.assertTrue(kinds["remote"]["connected"])
+                    self.assertIn("mcp__remote__echo", kinds["remote"]["registered"])
+                    self.assertEqual(kinds["lingofuse:pascal"]["status"], "disabled")
+                    manifest = runtime.manifest()
+                    server_manifest = manifest["connectors"][-1]
+                    self.assertEqual(server_manifest["kind"], "mcp-http")
+                    self.assertNotIn("secret", server_manifest["details"]["url"])
+                    self.assertEqual(manifest["diagnostics"]["mcp_servers"][0]["transport"], "mcp-http")
+
+                    server_two = dict(server_one)
+                    server_two["id"] = "remote2"
+                    cfg_path = self._config(root, mcp_servers=[server_two])
+                    reloaded = runtime.reload()
+                    self.assertTrue(reloaded["ok"], reloaded)
+                    self.assertIn("mcp__remote2__echo", runtime.registry.names())
+                    self.assertNotIn("mcp__remote__echo", runtime.registry.names())
+                    self.assertIsInstance(runtime.build_agent().registry, ToolRegistry)
+
+                    buffer = io.StringIO()
+                    with contextlib.redirect_stdout(buffer):
+                        code = pasagent_hub.main(["--config", str(cfg_path), "--health"])
+                    self.assertEqual(code, 0)
+                    cli_report = json.loads(buffer.getvalue())
+                    self.assertTrue(cli_report["ok"])
+                    cli_connectors = {c["id"]: c for c in cli_report["connectors"]}
+                    self.assertIn("mcp__remote2__echo", cli_connectors["remote2"]["registered"])
+
+                    relay = RelayService(
+                        RelayConfig(
+                            providers=["local"],
+                            default_provider="local",
+                            overrides={"local": {
+                                "base_url": "http://127.0.0.1:9/v1",
+                                "api_key": "test-key",
+                                "model": "fake-model",
+                            }},
+                            hub_config=str(cfg_path),
+                        ),
+                        env={},
+                    )
+                    try:
+                        status = relay.status()
+                        self.assertIn("hub", status)
+                        self.assertIn("connectors", status["hub"])
+                        self.assertEqual(status["hub"]["diagnostics"]["mcp_servers"][0]["id"], "remote2")
+                        self.assertIn("mcp__remote2__echo", status["mcp"]["tool_names"])
+                        self.assertIn("write_text_file", status["mcp"]["tool_names"])
+                        caps = relay.capabilities_payload()
+                        self.assertEqual(caps["object"], "pasagent.capabilities")
+                        self.assertIn("hub", caps)
+                        self.assertIs(relay.policy, relay.hub_runtime.policy)
+                        called = relay.registry.call(
+                            "mcp__remote2__echo",
+                            {"text": "relay"},
+                            policy=relay.policy,
+                        )
+                        self.assertTrue(called["ok"], called)
+                        self.assertEqual(called["result"], "relay")
+                    finally:
+                        relay.close()
+                finally:
+                    runtime.close()
+        finally:
+            mcp_server.shutdown()
+            mcp_server.server_close()
 
 
 if __name__ == "__main__":
