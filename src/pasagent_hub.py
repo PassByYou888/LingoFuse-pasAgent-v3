@@ -29,7 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--manifest", action="store_true", help="输出能力清单 JSON")
     action.add_argument("--check", action="store_true", help="校验配置并输出诊断")
     action.add_argument("--list-tools", action="store_true", help="加载连接器并列出工具")
-    action.add_argument("--health", action="store_true", help="检查连接器健康状态")
+    action.add_argument("--health", action="store_true", help="检查连接器健康状态与安全策略")
+    action.add_argument("--checkpoints", action="store_true", help="列出工具调用检查点")
+    action.add_argument("--rollback", metavar="CHECKPOINT_ID", help="回滚到指定检查点的文件状态")
     action.add_argument("--prompt", help="执行单轮任务")
     action.add_argument("--interactive", action="store_true", help="进入多轮交互模式")
     parser.add_argument("--image", action="append", default=[], help="随 --prompt 发送的图片路径，可重复")
@@ -42,7 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
 def _terminal_approval(tool_name: str, risk: str, arguments: Dict[str, Any]) -> bool:
     preview = json.dumps(arguments, ensure_ascii=False)[:300]
     try:
-        answer = input(f"允许工具 {tool_name}（风险：{risk}）执行吗？参数：{preview} [y/N] ")
+        answer = input(
+        f"允许工具 {tool_name}（风险：{risk}，含工作区外写入二次确认）执行吗？"
+        f"参数：{preview} [y/N] "
+    )
     except EOFError:
         return False
     return answer.strip().lower() in ("y", "yes")
@@ -61,6 +66,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if not (
         args.manifest or args.check or args.list_tools or args.health
+        or args.checkpoints or args.rollback
         or args.prompt is not None or args.interactive
     ):
         parser.print_help()
@@ -70,10 +76,35 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.manifest:
         policy = PermissionPolicy(
             str(config.agent.get("permission_mode") or "standard"),
-            audit_file=config.audit_file,
-            workspace=config.workspace,
+            **config.policy_kwargs(),
         )
         print(json.dumps(config.manifest(policy), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.checkpoints:
+        store = config.build_checkpoint_store()
+        if store is None:
+            print(json.dumps({"ok": True, "enabled": False, "checkpoints": []}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps({
+            "ok": True,
+            "enabled": True,
+            "count": store.count(),
+            "checkpoints": store.list(limit=50),
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.rollback:
+        store = config.build_checkpoint_store()
+        if store is None:
+            print(json.dumps({"ok": False, "error": "检查点功能未启用"}, ensure_ascii=False, indent=2))
+            return 1
+        try:
+            report = store.rollback(args.rollback)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False, indent=2))
+            return 1
+        print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
 
     if args.check:
@@ -138,6 +169,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(json.dumps(report, ensure_ascii=False, indent=2))
                 except Exception as exc:
                     print(f"重载失败：{exc}", file=sys.stderr)
+                continue
+            if text.lower() in ("/checkpoints", "checkpoints", "/检查点"):
+                store = runtime.checkpoints
+                if store is None:
+                    print("检查点功能未启用。")
+                else:
+                    print(json.dumps(store.list(limit=20), ensure_ascii=False, indent=2))
+                continue
+            if text.lower().startswith("/rollback "):
+                if runtime.checkpoints is None:
+                    print("检查点功能未启用。", file=sys.stderr)
+                    continue
+                try:
+                    print(json.dumps(runtime.checkpoints.rollback(text.split(None, 1)[1].strip()), ensure_ascii=False, indent=2))
+                except Exception as exc:
+                    print(f"回滚失败：{exc}", file=sys.stderr)
                 continue
             result = agent.run_turn(text, None, on_event=on_event)
             if args.json:

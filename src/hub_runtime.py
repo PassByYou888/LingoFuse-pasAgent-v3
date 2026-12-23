@@ -20,6 +20,7 @@ from agent_tools import (
 )
 from hub_config import HubConfig
 from hub_context import HubContext
+from hub_execution import build_isolated_env
 from hub_mcp import add_http_mcp_tools, add_stdio_mcp_tools
 from hub_policy import PermissionPolicy
 from local_agent import AgentConfig, LocalAgent
@@ -38,11 +39,12 @@ class HubRuntime:
         approval_callback: Optional[Callable[[str, str, Dict[str, Any]], bool]] = None,
     ) -> None:
         self.config = config
+        self.secrets = config.build_secret_resolver()
+        self.checkpoints = config.build_checkpoint_store()
         self.policy = policy or PermissionPolicy(
             str(config.agent.get("permission_mode") or "standard"),
-            audit_file=config.audit_file,
             approval_callback=approval_callback,
-            workspace=config.workspace,
+            **config.policy_kwargs(),
         )
         self.memory, self.plan = config.build_context_objects()
         self.context = HubContext(
@@ -58,8 +60,34 @@ class HubRuntime:
         self.agent: Optional[LocalAgent] = None
         self.registry = registry if registry is not None else self._build_registry()
 
+    def _build_execution_env(self) -> Dict[str, str]:
+        extras = self.secrets.resolve_mapping(
+            self.config.execution.get("env") or {},
+            field="security.execution.env",
+        )
+        execution = self.config.execution
+        return build_isolated_env(
+            extra=extras,
+            inherit_env=bool(execution.get("inherit_env", False)),
+            allowlist=execution.get("env_allowlist"),
+            deny_patterns=execution.get("env_deny_patterns"),
+        )
+
+    def _resolve_server_secrets(self, server: Dict[str, Any]) -> Dict[str, Any]:
+        resolved = dict(server)
+        server_id = str(server.get("id") or "server")
+        if isinstance(server.get("headers"), dict):
+            resolved["headers"] = self.secrets.resolve_mapping(
+                server["headers"], field=f"mcp_servers.{server_id}.headers"
+            )
+        if isinstance(server.get("env"), dict):
+            resolved["env"] = self.secrets.resolve_mapping(
+                server["env"], field=f"mcp_servers.{server_id}.env"
+            )
+        return resolved
+
     def _build_registry(self) -> ToolRegistry:
-        registry = ToolRegistry()
+        registry = ToolRegistry(checkpoint_store=self.checkpoints)
         builtin = self.config.builtin
         if builtin.get("enabled", True):
             register_builtin_tools(
@@ -68,6 +96,9 @@ class HubRuntime:
                 allow_write=bool(builtin.get("allow_write", True)),
                 allow_python=bool(builtin.get("allow_python", False)),
                 allow_shell=bool(builtin.get("allow_shell", False)),
+                allow_outside_write=self.config.allow_outside_workspace,
+                isolated_execution=bool(self.config.execution.get("isolation", True)),
+                execution_env=self._build_execution_env(),
             )
         if self.plan is not None:
             self.plan.plan_tools(registry)
@@ -107,12 +138,13 @@ class HubRuntime:
         for server in self.config.mcp_servers:
             if not server.get("enabled", True):
                 continue
+            resolved_server = self._resolve_server_secrets(server)
             transport = str(server.get("transport") or "stdio").lower()
             if transport == "http":
-                info = add_http_mcp_tools(registry, server)
+                info = add_http_mcp_tools(registry, resolved_server)
             else:
                 info = add_stdio_mcp_tools(
-                    registry, server, base_dir=self.config.base_dir
+                    registry, resolved_server, base_dir=self.config.base_dir
                 )
             self.mcp_infos.append(info)
         return registry
@@ -131,10 +163,13 @@ class HubRuntime:
         response_format = agent.get("response_format")
         if not isinstance(response_format, dict):
             response_format = None
+        api_key = self.secrets.resolve(
+                agent.get("api_key") or "", field="agent.api_key"
+            )
         agent_config = AgentConfig(
             backend_url=str(agent.get("backend_url") or ""),
             model=str(agent.get("model") or ""),
-            api_key=str(agent.get("api_key") or ""),
+            api_key=str(api_key or ""),
             provider=str(agent.get("provider") or "local"),
             vision_override=agent.get("vision_override"),
             timeout=int(agent.get("timeout") or 300),
@@ -287,6 +322,17 @@ class HubRuntime:
             "ok": failures == 0,
             "connectors": connectors,
             "tools": len(self.registry.names()),
+            "security": {
+                "command_mode": self.policy.command_mode,
+                "command_allowlist_count": len(self.policy.command_allowlist),
+                "allow_outside_workspace": self.policy.allow_outside_workspace,
+                "approval_rules_count": len(self.policy.approval_rules),
+                "execution_isolation": bool(self.config.execution.get("isolation", True)),
+            },
+            "checkpoints": {
+                "enabled": self.checkpoints is not None,
+                "count": self.checkpoints.count() if self.checkpoints is not None else 0,
+            },
             "manifest": self.config.manifest(self.policy),
         }
 
@@ -327,6 +373,8 @@ class HubRuntime:
         old_infos = self.mcp_infos
         old_lf = self.lingofuse_info
         self.config = new_runtime.config
+        self.secrets = new_runtime.secrets
+        self.checkpoints = new_runtime.checkpoints
         self.policy = new_runtime.policy
         self.memory = new_runtime.memory
         self.plan = new_runtime.plan

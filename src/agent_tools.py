@@ -25,6 +25,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from hub_execution import (
+    ExecutionError,
+    build_isolated_env,
+    parse_command,
+    run_isolated_process,
+)
 
 MAX_LIST_ENTRIES = 200
 MAX_READ_FILE_BYTES = 2 * 1024 * 1024
@@ -82,8 +88,18 @@ def _truncate(text: str, limit: int = MAX_TOOL_OUTPUT_CHARS) -> str:
     return text[:limit] + "\n...(truncated)"
 
 
-def resolve_workspace_path(workspace: Path, raw_path: str) -> Path:
-    """Resolve a user/model supplied path inside the agent workspace."""
+def resolve_workspace_path(
+    workspace: Path,
+    raw_path: str,
+    *,
+    allow_outside: bool = False,
+) -> Path:
+    """Resolve a user/model supplied path, confined to the workspace by default.
+
+    ``allow_outside`` must only be enabled when an explicit policy has already
+    authorized an outside-workspace operation (for example after a second
+    confirmation for writes).
+    """
     if not isinstance(raw_path, str) or not raw_path.strip():
         raw_path = "."
     candidate = Path(raw_path).expanduser()
@@ -94,6 +110,8 @@ def resolve_workspace_path(workspace: Path, raw_path: str) -> Path:
     try:
         resolved.relative_to(workspace_resolved)
     except ValueError as exc:
+        if allow_outside:
+            return resolved
         raise ToolError(
             f"路径超出工作区范围：{raw_path}（工作区：{workspace_resolved}）"
         ) from exc
@@ -114,8 +132,9 @@ def _is_probably_binary(data: bytes) -> bool:
 class ToolRegistry:
     """Registry of JSON-schema tools exposed to an OpenAI-compatible model."""
 
-    def __init__(self) -> None:
+    def __init__(self, checkpoint_store: Any = None) -> None:
         self._tools: Dict[str, ToolSpec] = {}
+        self.checkpoint_store = checkpoint_store
 
     @property
     def tools(self) -> Dict[str, ToolSpec]:
@@ -164,10 +183,58 @@ class ToolRegistry:
                     "permission_action": decision.action,
                     "risk": decision.risk,
                 }
+        checkpoint_id: Optional[str] = None
+        if (
+            self.checkpoint_store is not None
+            and spec.risk == "write"
+            and name == "write_text_file"
+        ):
+            try:
+                checkpoint_id = self.checkpoint_store.capture_write(name, arguments)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": f"检查点创建失败，已拒绝写入：{type(exc).__name__}: {exc}",
+                }
         try:
             result = spec.handler(arguments)
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            error_result: Dict[str, Any] = {
+                "ok": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+            if checkpoint_id:
+                error_result["checkpoint_id"] = checkpoint_id
+                try:
+                    self.checkpoint_store.mark_failed(checkpoint_id, str(exc))
+                    restored = self.checkpoint_store.rollback(checkpoint_id)
+                    error_result["rolled_back"] = bool(restored.get("ok"))
+                except Exception:
+                    error_result["rolled_back"] = False
+            return error_result
+        if checkpoint_id:
+            if isinstance(result, dict):
+                if result.get("ok", True):
+                    try:
+                        self.checkpoint_store.mark_applied(checkpoint_id, result)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self.checkpoint_store.mark_failed(
+                            checkpoint_id, str(result.get("error") or "")
+                        )
+                        if getattr(self.checkpoint_store, "auto_restore_on_failure", True):
+                            restored = self.checkpoint_store.rollback(checkpoint_id)
+                            result["rolled_back"] = bool(restored.get("ok"))
+                    except Exception:
+                        pass
+                result.setdefault("checkpoint_id", checkpoint_id)
+            else:
+                try:
+                    self.checkpoint_store.mark_applied(checkpoint_id, result)
+                except Exception:
+                    pass
         if isinstance(result, dict):
             return result
         return {"ok": True, "result": result}
@@ -180,14 +247,22 @@ def register_builtin_tools(
     allow_write: bool = True,
     allow_python: bool = False,
     allow_shell: bool = False,
+    allow_outside_write: bool = False,
+    isolated_execution: bool = False,
+    execution_env: Optional[Dict[str, str]] = None,
 ) -> None:
     """Register the default safe local tools.
 
     Read/list/search/time/calculate are always available.  Workspace-confined
     writes are enabled by default and can be disabled with ``allow_write=False``.
     Python execution and shell execution are opt-in for explicit trust.
+    ``allow_outside_write`` must only be enabled together with a policy that
+    requires a second confirmation for out-of-workspace writes.  When
+    ``isolated_execution`` is true, child processes receive a sanitized
+    environment and shell commands run as argv without a shell.
     """
     workspace = workspace.resolve()
+    child_env = execution_env if execution_env is not None else build_isolated_env()
 
     def get_current_time(args: Dict[str, Any]) -> Dict[str, Any]:
         tz_name = str(args.get("timezone") or "").strip()
@@ -334,7 +409,7 @@ def register_builtin_tools(
         if not isinstance(content, str):
             raise ToolError("content 必须是字符串")
         append = bool(args.get("append", False))
-        target = resolve_workspace_path(workspace, raw_path)
+        target = resolve_workspace_path(workspace, raw_path, allow_outside=allow_outside_write)
         if target.exists() and target.is_dir():
             raise ToolError(f"目标是目录，不能写入：{raw_path}")
         existed = target.exists()
@@ -426,15 +501,27 @@ def register_builtin_tools(
         except (TypeError, ValueError):
             timeout = 30
         try:
-            proc = subprocess.run(
-                [sys.executable, "-I", "-c", code],
-                cwd=str(workspace),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-            )
+            if isolated_execution:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-c", code],
+                    cwd=str(workspace),
+                    env=child_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                )
+            else:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-c", code],
+                    cwd=str(workspace),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                )
             return {
                 "ok": proc.returncode == 0,
                 "exit_code": proc.returncode,
@@ -443,6 +530,8 @@ def register_builtin_tools(
             }
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": f"Python 执行超时（{timeout}s）"}
+        except OSError as exc:
+            return {"ok": False, "error": f"Python 进程启动失败：{type(exc).__name__}: {exc}"}
 
     def run_command(args: Dict[str, Any]) -> Dict[str, Any]:
         if not allow_shell:
@@ -454,6 +543,18 @@ def register_builtin_tools(
             timeout = max(1, min(int(args.get("timeout_sec", 30)), 120))
         except (TypeError, ValueError):
             timeout = 30
+        if isolated_execution:
+            try:
+                argv = parse_command(command)
+            except ExecutionError as exc:
+                return {"ok": False, "error": str(exc)}
+            return run_isolated_process(
+                argv,
+                cwd=workspace,
+                timeout=timeout,
+                env=child_env,
+                output_limit=MAX_TOOL_OUTPUT_CHARS,
+            )
         try:
             proc = subprocess.run(
                 command,
@@ -473,6 +574,8 @@ def register_builtin_tools(
             }
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": f"命令执行超时（{timeout}s）"}
+        except OSError as exc:
+            return {"ok": False, "error": f"命令进程启动失败：{type(exc).__name__}: {exc}"}
 
     registry.register(ToolSpec(
         name="get_current_time",
@@ -505,7 +608,7 @@ def register_builtin_tools(
     if allow_write:
         registry.register(ToolSpec(
             name="write_text_file",
-            description="在工作区内写入 UTF-8 文本文件；可选追加模式；不能写到工作区外。",
+            description="在工作区内写入 UTF-8 文本文件；可选追加模式；工作区外写入默认拒绝，显式开启并经二次确认后才允许。",
             parameters=_json_schema({
                 "path": {"type": "string", "description": "相对工作区的文件路径"},
                 "content": {"type": "string", "description": "写入内容"},

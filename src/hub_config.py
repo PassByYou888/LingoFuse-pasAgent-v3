@@ -5,13 +5,16 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hub_context import MemoryStore, PlanStore
 from hub_contracts import CapabilityManifest, ConnectorDescriptor
+from hub_checkpoint import CheckpointStore
 from hub_policy import PermissionPolicy
+from hub_secrets import SecretResolver
 
 
 class HubConfigError(ValueError):
@@ -80,6 +83,104 @@ class HubConfig:
         self.audit_file = _resolve_path(
             self.workspace, context.get("audit_file") or ".pasagent/audit.jsonl"
         )
+
+        security = data.get("security")
+        if security is None:
+            security = {}
+        if not isinstance(security, dict):
+            raise HubConfigError("security 必须是 JSON 对象")
+        raw_command_mode = str(security.get("command_mode") or "allowlist").strip().lower()
+        if raw_command_mode in ("whitelist", "white", "allow"):
+            raw_command_mode = "allowlist"
+        if raw_command_mode in ("blacklist", "deny", "default"):
+            raw_command_mode = "denylist"
+        if raw_command_mode not in ("denylist", "allowlist"):
+            raise HubConfigError(
+                f"security.command_mode 不支持：{raw_command_mode}；可选 allowlist/denylist"
+            )
+        raw_allowlist = security.get("command_allowlist") or []
+        if not isinstance(raw_allowlist, list):
+            raise HubConfigError("security.command_allowlist 必须是字符串数组")
+        raw_rules = security.get("approval_rules") or []
+        if not isinstance(raw_rules, list):
+            raise HubConfigError("security.approval_rules 必须是数组")
+        for index, rule in enumerate(raw_rules):
+            if not isinstance(rule, dict):
+                raise HubConfigError(f"security.approval_rules[{index}] 必须是对象")
+            action = str(rule.get("action") or "").strip().lower()
+            if action not in ("allow", "ask", "deny"):
+                raise HubConfigError(
+                    f"security.approval_rules[{index}].action 必须是 allow/ask/deny"
+                )
+            if not any(
+                key in rule
+                for key in (
+                    "tool", "risk", "path_prefix", "path_glob",
+                    "command_prefix", "command_glob",
+                )
+            ):
+                raise HubConfigError(
+                    f"security.approval_rules[{index}] 至少需要 tool/risk/path/command 条件之一"
+                )
+        checkpoints_raw = security.get("checkpoints")
+        if checkpoints_raw is None:
+            checkpoints_raw = {}
+        if not isinstance(checkpoints_raw, dict):
+            raise HubConfigError("security.checkpoints 必须是 JSON 对象")
+        try:
+            max_entries = max(1, int(checkpoints_raw.get("max_entries", 50)))
+        except (TypeError, ValueError) as exc:
+            raise HubConfigError("security.checkpoints.max_entries 必须是正整数") from exc
+        self.checkpoints: Dict[str, Any] = {
+            "enabled": bool(checkpoints_raw.get("enabled", True)),
+            "max_entries": max_entries,
+            "auto_restore_on_failure": bool(
+                checkpoints_raw.get("auto_restore_on_failure", True)
+            ),
+        }
+        self.checkpoint_dir = _resolve_path(
+            self.workspace, checkpoints_raw.get("dir") or ".pasagent/checkpoints"
+        )
+        execution_raw = security.get("execution")
+        if execution_raw is None:
+            execution_raw = {}
+        if not isinstance(execution_raw, dict):
+            raise HubConfigError("security.execution 必须是 JSON 对象")
+        env_allowlist = execution_raw.get("env_allowlist")
+        if env_allowlist is not None and not isinstance(env_allowlist, list):
+            raise HubConfigError("security.execution.env_allowlist 必须是字符串数组")
+        env_deny_patterns = execution_raw.get("env_deny_patterns")
+        if env_deny_patterns is not None and not isinstance(env_deny_patterns, list):
+            raise HubConfigError("security.execution.env_deny_patterns 必须是字符串数组")
+        extra_env = execution_raw.get("env") or {}
+        if not isinstance(extra_env, dict):
+            raise HubConfigError("security.execution.env 必须是对象")
+        self.execution: Dict[str, Any] = {
+            "isolation": bool(execution_raw.get("isolation", True)),
+            "inherit_env": bool(execution_raw.get("inherit_env", False)),
+            "env_allowlist": list(env_allowlist) if env_allowlist is not None else None,
+            "env_deny_patterns": (
+                list(env_deny_patterns) if env_deny_patterns is not None else None
+            ),
+            "env": dict(extra_env),
+        }
+        secrets_raw = security.get("secrets")
+        if secrets_raw is None:
+            secrets_raw = {}
+        if not isinstance(secrets_raw, dict):
+            raise HubConfigError("security.secrets 必须是 JSON 对象")
+        self.allow_outside_workspace = bool(security.get("allow_outside_workspace", False))
+        self.command_mode = raw_command_mode
+        self.command_allowlist = [str(item).strip() for item in raw_allowlist if str(item).strip()]
+        self.approval_rules = [dict(rule) for rule in raw_rules]
+        self.secret_allow_env = bool(secrets_raw.get("allow_env", True))
+        self.secret_allow_file = bool(secrets_raw.get("allow_file", True))
+        self.security: Dict[str, Any] = {
+            "allow_outside_workspace": self.allow_outside_workspace,
+            "command_mode": self.command_mode,
+            "command_allowlist": list(self.command_allowlist),
+            "approval_rules": [dict(rule) for rule in self.approval_rules],
+        }
 
         sources = data.get("sources")
         if sources is None:
@@ -169,6 +270,36 @@ class HubConfig:
             return value.strip().lower() not in ("", "false", "off", "no", "none", "0")
         return bool(value)
 
+    def policy_kwargs(self) -> Dict[str, Any]:
+        """Return PermissionPolicy keyword arguments derived from config."""
+        return {
+            "audit_file": self.audit_file,
+            "workspace": self.workspace,
+            "command_mode": self.command_mode,
+            "command_allowlist": list(self.command_allowlist),
+            "allow_outside_workspace": self.allow_outside_workspace,
+            "approval_rules": [dict(rule) for rule in self.approval_rules],
+        }
+
+    def build_checkpoint_store(self) -> Optional[CheckpointStore]:
+        if not self.checkpoints.get("enabled", True) or self.checkpoint_dir is None:
+            return None
+        return CheckpointStore(
+            self.checkpoint_dir,
+            workspace=self.workspace,
+            max_entries=int(self.checkpoints.get("max_entries") or 50),
+            auto_restore_on_failure=bool(
+                self.checkpoints.get("auto_restore_on_failure", True)
+            ),
+        )
+
+    def build_secret_resolver(self) -> SecretResolver:
+        return SecretResolver(
+            base_dir=self.base_dir,
+            allow_env=self.secret_allow_env,
+            allow_file=self.secret_allow_file,
+        )
+
     def check(self) -> Dict[str, Any]:
         issues: List[str] = []
         warnings: List[str] = []
@@ -193,6 +324,17 @@ class HubConfig:
         mode = str(self.agent.get("permission_mode") or "standard")
         if mode not in ("readonly", "standard", "ask", "trusted"):
             issues.append(f"无效 permission_mode：{mode}")
+        if self.allow_outside_workspace:
+            warnings.append(
+                "已开启工作区外写入；每次仍需审批回调做二次确认，无回调时默认拒绝"
+            )
+        if self.builtin.get("allow_shell") and self.command_mode == "allowlist" and not self.command_allowlist:
+            warnings.append("Shell 已启用但命令白名单为空，所有 Shell 命令都会被拒绝")
+        api_key = self.agent.get("api_key")
+        if SecretResolver.is_reference(api_key) and str(api_key).strip().startswith("env:"):
+            env_name = str(api_key).strip()[4:].strip()
+            if env_name and env_name not in os.environ:
+                warnings.append(f"agent.api_key 引用的环境变量未设置：{env_name}")
         return {
             "ok": not issues,
             "issues": issues,
@@ -275,8 +417,14 @@ class HubConfig:
         permission = policy.describe() if policy else {
             "mode": str(self.agent.get("permission_mode") or "standard"),
             "audit_enabled": bool(self.audit_file),
+            "command_mode": self.command_mode,
+            "command_allowlist": list(self.command_allowlist),
+            "allow_outside_workspace": self.allow_outside_workspace,
+            "approval_rules": [dict(rule) for rule in self.approval_rules],
             "approval_callback": False,
         }
+        original_key = self.agent.get("api_key")
+        key_ref = SecretResolver.describe(original_key) if str(original_key or "").strip() else ""
         manifest = CapabilityManifest(
             workspace=str(self.workspace),
             connectors=connectors,
@@ -284,12 +432,16 @@ class HubConfig:
             model={
                 "provider": str(self.agent.get("provider") or "local"),
                 "model": str(self.agent.get("model") or ""),
+                "api_key_ref": key_ref,
             },
             context={
                 "rules": list(self.rules),
                 "memory_enabled": bool(self.memory_file),
                 "plan_enabled": bool(self.plan_file),
                 "audit_enabled": bool(self.audit_file),
+                "checkpoints_enabled": bool(self.checkpoints.get("enabled", True)),
+                "checkpoint_max_entries": int(self.checkpoints.get("max_entries") or 50),
+                "execution_isolation": bool(self.execution.get("isolation", True)),
             },
         )
         return manifest.to_dict()

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
-HUB_VERSION = "0.4.0"
+HUB_VERSION = "0.5.0"
 RISK_LEVELS = ("read", "write", "execute")
 
 

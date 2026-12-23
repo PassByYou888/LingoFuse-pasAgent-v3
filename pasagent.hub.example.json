@@ -17,6 +17,35 @@
     "plan_file": ".pasagent/plan.json",
     "audit_file": ".pasagent/audit.jsonl"
   },
+  "security": {
+    "allow_outside_workspace": false,
+    "command_mode": "allowlist",
+    "command_allowlist": ["git", "python"],
+    "approval_rules": [
+      {
+        "tool": "write_text_file",
+        "path_prefix": "docs/",
+        "action": "allow"
+      }
+    ],
+    "execution": {
+      "isolation": true,
+      "inherit_env": false,
+      "env_allowlist": ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE"],
+      "env_deny_patterns": [".*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH).*"],
+      "env": {}
+    },
+    "checkpoints": {
+      "enabled": true,
+      "dir": ".pasagent/checkpoints",
+      "max_entries": 50,
+      "auto_restore_on_failure": true
+    },
+    "secrets": {
+      "allow_env": true,
+      "allow_file": true
+    }
+  },
   "sources": {
     "builtin": {
       "enabled": true,
