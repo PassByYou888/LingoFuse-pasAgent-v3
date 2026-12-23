@@ -328,7 +328,7 @@ flowchart LR
 #### `--backend-url URL`
 
 - **作用**：OpenAI 兼容后端的 base URL。LTB 会自动拼接 `/chat/completions`。
-- **默认**：`http://127.0.0.1:12345/v1`
+- **默认**：`http://127.0.0.1:1234/v1`
 - **环境变量**：`LLM_PROXY_BACKEND_URL`
 
 **Windows（PowerShell）**：
@@ -1547,7 +1547,7 @@ LingoFuse 服务
   --notify-api NAME       流式通知 API 名 (默认: llm_stream)
 
 后端连接
-  --backend-url URL       后端 base URL (默认: http://127.0.0.1:12345/v1)
+  --backend-url URL       后端 base URL (默认: http://127.0.0.1:1234/v1)
   --backend-model ID      后端模型 ID (空=自动发现)
   --backend-key KEY       API 密钥 (默认: lm-studio)
   --backend-key-file PATH 从文件读取密钥

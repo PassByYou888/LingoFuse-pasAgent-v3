@@ -29,6 +29,7 @@
 - **Related project**: LingoFuse — https://github.com/PassByYou888/LingoFuse
 - **Related project**: zIPC — https://github.com/PassByYou888/zIPC
 - **ASR dictation polish client**: `src/asr_polish.py` — conservative Chinese dictation polish over LingoFuse LLM services; guide: `ASR_Polish_Guide.md`
+- **LM Studio local LLM connection**: default backend URL `http://127.0.0.1:1234/v1`; all connection paths (proxy, tool bridge, MCP stdio, Pascal SDK, ASR polish) are documented in `src/LMStudio_Connection_Guide.md`; `generate_agent_json.py --install-lmstudio` merges the MCP server entry into `~/.lmstudio/mcp.json`.
 - **Companion ASR post-processing project**: zASR-zh-context — https://github.com/PassByYou888/zASR-zh-context (Gitee mirror: https://gitee.com/passbyyou888/zASR-zh-context)
 
 ---
@@ -291,6 +292,7 @@ LingoFuse-pasAgent-v3/
     │       ├── sse_client.py
     │       └── __init__.py
     └── LLM 生态文档
+        ├── LMStudio_Connection_Guide.md              (LM Studio local LLM connection)
         ├── LingoFuse_LLM_Ecosystem_User_Guide.md     (v5.0)
         ├── LingoFuse_LLM_Service_CLI_guide.md        (v3.0)
         ├── LingoFuse_LLM_Proxy_CLI_Guide.md          (v4.0)

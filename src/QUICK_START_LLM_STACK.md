@@ -1,6 +1,6 @@
 # QUICK_START_LLM_STACK.md
 
-> **场景**：LM Studio 已在 `http://192.0.2.148:1234` 打开 Local Server，模型为 `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs`。
+> **场景**：LM Studio 已在 `http://127.0.0.1:1234` 打开 Local Server，模型为 `qwen3-4b-instruct-2507`。
 > **目标**：用 pasAgent v3 工具链与这个后端交互，覆盖纯对话、工具调用、MCP 客户端、GUI 四条路径。
 > **文档版本**：v1.0
 > **最后更新**：2026-09-17
@@ -13,10 +13,10 @@
 
 | 项 | 值 |
 |---|---|
-| 后端地址 | `http://192.0.2.148:1234/v1` |
-| 后端模型 ID | `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs` |
+| 后端地址 | `http://127.0.0.1:1234/v1` |
+| 后端模型 ID | `qwen3-4b-instruct-2507` |
 | 是否 VLM | ❌ **不是**（不加 `--vision`） |
-| 是否支持 tool_calls | ✅ 支持（Nemotron 系列原生支持 Function Calling） |
+| 是否支持 tool_calls | ✅ 支持（本次实测 Qwen3-4B-Instruct-2507 原生支持 Function Calling） |
 | 是否支持 Structured Output | ✅ 支持（LM Studio 0.3.0+ 即可） |
 
 ### 0.2 工作目录约定
@@ -33,16 +33,16 @@
 **Windows（PowerShell）**：
 
 ```powershell
-curl.exe http://192.0.2.148:1234/v1/models
+curl.exe http://127.0.0.1:1234/v1/models
 ```
 
 **Linux（Shell）**：
 
 ```bash
-curl http://192.0.2.148:1234/v1/models
+curl http://127.0.0.1:1234/v1/models
 ```
 
-返回的 `data[].id` 里**必须**能找到 `nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs`。如果没有，先修 LM Studio，再往下走。
+返回的 `data[].id` 里**必须**能找到 `qwen3-4b-instruct-2507`。如果没有，先修 LM Studio，再往下走。
 
 ### 0.4 三条铁律
 
@@ -75,8 +75,8 @@ curl http://192.0.2.148:1234/v1/models
 ```powershell
 cd <DIST>
 .\llm_proxy.exe `
-  --backend-url http://192.0.2.148:1234/v1 `
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
+  --backend-url http://127.0.0.1:1234/v1 `
+  --backend-model "qwen3-4b-instruct-2507" `
   --backend-key lm-studio `
   --log-level INFO
 ```
@@ -86,8 +86,8 @@ cd <DIST>
 ```bash
 cd /opt/lingofuse
 ./llm_proxy \
-  --backend-url http://192.0.2.148:1234/v1 \
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
+  --backend-url http://127.0.0.1:1234/v1 \
+  --backend-model "qwen3-4b-instruct-2507" \
   --backend-key lm-studio \
   --log-level INFO
 ```
@@ -194,8 +194,8 @@ cd /opt/lingofuse
 ```powershell
 cd <DIST>
 .\llm_proxy_tool.exe `
-  --backend-url http://192.0.2.148:1234/v1 `
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
+  --backend-url http://127.0.0.1:1234/v1 `
+  --backend-model "qwen3-4b-instruct-2507" `
   --backend-key lm-studio `
   --mcp-reg-agent-app llm_proxy_agent `
   --mcp-tool-provider-app agent_main_app `
@@ -207,8 +207,8 @@ cd <DIST>
 ```bash
 cd /opt/lingofuse
 ./llm_proxy_tool \
-  --backend-url http://192.0.2.148:1234/v1 \
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
+  --backend-url http://127.0.0.1:1234/v1 \
+  --backend-model "qwen3-4b-instruct-2507" \
   --backend-key lm-studio \
   --mcp-reg-agent-app llm_proxy_agent \
   --mcp-tool-provider-app agent_main_app \
@@ -443,7 +443,7 @@ curl -X POST http://127.0.0.1:8081/LLM_Service/generate -d '{"content":"你好"}
 
 | 现象 | 原因 | 解决 |
 |---|---|---|
-| `[FATAL] Could not auto-discover backend model` | `--backend-model` 空 + 后端不可达 | 显式传 `--backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs"` |
+| `[FATAL] Could not auto-discover backend model` | `--backend-model` 空 + 后端不可达 | 显式传 `--backend-model "qwen3-4b-instruct-2507"` |
 | `MCP middleware ready: 0 tool(s) cached` | 信标/工具提供者未起 | 检查终端 1、终端 2 |
 | `Queue "llm_service0" is already occupied` | 已有 `llm_*` 在跑 | 只留一个，或改 `--endpoint` |
 | 图片发过去后端说"没看到" | 当前模型不是 VLM | 换 VLM 模型，或不用图片 |
@@ -469,8 +469,8 @@ cd <DIST>; .\pascal_agent_api.exe
 
 # 窗口 3
 cd <DIST>; .\llm_proxy_tool.exe `
-  --backend-url http://192.0.2.148:1234/v1 `
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" `
+  --backend-url http://127.0.0.1:1234/v1 `
+  --backend-model "qwen3-4b-instruct-2507" `
   --log-level DEBUG
 
 # 窗口 4
@@ -488,8 +488,8 @@ cd /opt/lingofuse && ./pascal_agent_api
 
 # 终端 3
 cd /opt/lingofuse && ./llm_proxy_tool \
-  --backend-url http://192.0.2.148:1234/v1 \
-  --backend-model "nvidia-nemotron-3.5-lightning-30b-a3b@iq4_xs" \
+  --backend-url http://127.0.0.1:1234/v1 \
+  --backend-model "qwen3-4b-instruct-2507" \
   --log-level DEBUG
 
 # 终端 4

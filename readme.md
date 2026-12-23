@@ -498,6 +498,8 @@ flowchart TB
 
 然后配置 LM Studio / Claude Desktop 的 MCP 设置即可。
 
+> **LM Studio 本地连接**：`llm_proxy` / `llm_proxy_tool` 的默认后端已统一为 `http://127.0.0.1:1234/v1`；配置生成器支持 `--install-lmstudio`，会把 `lingofuse-backend` 合并进 `~/.lmstudio/mcp.json`（保留其他 MCP 服务并备份）。完整步骤、各组件连接方式与实测说明见 [`src/LMStudio_Connection_Guide.md`](src/LMStudio_Connection_Guide.md)。
+
 ---
 
 ### 场景 B：客户端不支持 MCP（路径 B · 推荐）
