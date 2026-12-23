@@ -18,6 +18,8 @@
     taskFilter: "",
     triggers: [],
     checkpoints: [],
+    sessions: [],
+    currentSessionId: null,
     rawTab: "health",
   };
 
@@ -147,7 +149,7 @@
 
   async function loadAll() {
     try {
-      const [health, manifest, tools, subagents, workflows, tasks, triggers, checkpoints] = await Promise.all([
+      const [health, manifest, tools, subagents, workflows, tasks, triggers, checkpoints, sessions] = await Promise.all([
         request("/api/health"),
         request("/api/manifest"),
         request("/api/tools"),
@@ -156,6 +158,7 @@
         request("/api/tasks?limit=100"),
         request("/api/triggers"),
         request("/api/checkpoints"),
+        request("/api/sessions?limit=100"),
       ]);
       state.health = health;
       state.manifest = manifest;
@@ -165,7 +168,12 @@
       state.tasks = (tasks && tasks.tasks) || [];
       state.triggers = (triggers && triggers.triggers) || [];
       state.checkpoints = (checkpoints && checkpoints.checkpoints) || [];
+      state.sessions = (sessions && sessions.sessions) || [];
+      if (!state.currentSessionId || !state.sessions.some((s) => s.id === state.currentSessionId)) {
+        state.currentSessionId = state.sessions.length ? state.sessions[0].id : null;
+      }
       renderAgents();
+      renderSessionSelect();
       renderCurrentView();
       setConnection(health && health.ok, health && health.ok ? "健康" : "存在告警");
     } catch (err) {
@@ -273,6 +281,86 @@
     summary.appendChild(kv("部署租户", ((manifest.deployment || {}).tenants || []).join(", ") || "default"));
   }
 
+  function messageText(content) {
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+      return content
+        .filter((item) => item && item.type === "text")
+        .map((item) => item.text || "")
+        .join("\n");
+    }
+    return content === undefined || content === null ? "" : String(content);
+  }
+
+  function renderSessionSelect() {
+    const select = $("chat-session");
+    clear(select);
+    if (!state.sessions.length) {
+      select.appendChild(el("option", { value: "", text: "暂无会话，发送消息时自动创建" }));
+      select.disabled = true;
+    } else {
+      select.disabled = false;
+      for (const session of state.sessions) {
+        const title = session.title || session.id;
+        select.appendChild(el("option", {
+          value: session.id,
+          text: title + " · " + (session.turn_count || 0) + " 轮",
+        }));
+      }
+      if (state.currentSessionId) select.value = state.currentSessionId;
+    }
+  }
+
+  async function loadChatHistory() {
+    const log = clear($("chat-log"));
+    if (!state.currentSessionId) {
+      log.appendChild(el("div", { className: "chat-empty", text: "开始新的多轮会话。会话历史会持久化到工作区 .pasagent/sessions。" }));
+      return;
+    }
+    const data = await request("/api/sessions/" + encodeURIComponent(state.currentSessionId));
+    const session = (data && data.session) || {};
+    const messages = session.messages || [];
+    let rendered = 0;
+    for (const message of messages) {
+      if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+      const text = messageText(message.content).trim();
+      if (!text) continue;
+      if (message.role === "user") addChat("user", text, "你 · " + (session.agent || "default"));
+      else addChat("assistant", text, "assistant · 历史记录");
+      rendered += 1;
+    }
+    if (!rendered) {
+      log.appendChild(el("div", { className: "chat-empty", text: "这个会话还没有消息，输入内容开始对话。" }));
+    }
+  }
+
+  async function refreshSessions(preferredId) {
+    const data = await request("/api/sessions?limit=100");
+    state.sessions = (data && data.sessions) || [];
+    if (preferredId) state.currentSessionId = preferredId;
+    if (!state.currentSessionId || !state.sessions.some((s) => s.id === state.currentSessionId)) {
+      state.currentSessionId = state.sessions.length ? state.sessions[0].id : null;
+    }
+    renderSessionSelect();
+    await loadChatHistory();
+  }
+
+  async function createSession() {
+    try {
+      const data = await request("/api/sessions", {
+        method: "POST",
+        body: { agent: $("chat-agent").value || "default" },
+      });
+      const session = data && data.session;
+      await refreshSessions(session && session.id);
+      $("chat-input").focus();
+      return session;
+    } catch (err) {
+      toast(err.message || "新建会话失败", true);
+      return null;
+    }
+  }
+
   function addChat(role, text, meta) {
     const log = $("chat-log");
     const empty = log.querySelector(".chat-empty");
@@ -301,30 +389,42 @@
     if (!message) return;
     const agent = $("chat-agent").value || "default";
     const wait = $("chat-wait").checked;
-    input.value = "";
-    addChat("user", message, "你 · " + agent);
-    const placeholder = addChat("assistant", "思考中…", agent + " · 任务执行中");
     const button = event.submitter || $("chat-form").querySelector("button[type=submit]");
     if (button) button.disabled = true;
     try {
-      const data = await request("/api/chat", { method: "POST", body: { message, agent, wait } });
-      let task = data.task;
-      if (!task || !["succeeded", "failed", "cancelled"].includes(task.status)) {
-        task = await waitForTask(data.task_id);
+      if (!state.currentSessionId) {
+        const created = await request("/api/sessions", { method: "POST", body: { agent } });
+        state.currentSessionId = created.session.id;
+        await refreshSessions(state.currentSessionId);
       }
-      placeholder.remove();
-      const answer = (task.result && task.result.answer) ? task.result.answer : "";
-      if (task.status === "succeeded") {
-        addChat("assistant", answer || "（无文本回答）", agent + " · " + task.id);
-      } else if (task.status === "cancelled") {
-        addChat("error", "任务已取消：" + (task.error || "任务已取消"), task.id);
-      } else {
-        addChat("error", "任务失败：" + (task.error || "未知错误"), task.id);
+      const sessionId = state.currentSessionId;
+      input.value = "";
+      addChat("user", message, "你 · " + agent);
+      const placeholder = addChat("assistant", "思考中…", agent + " · 任务执行中");
+      try {
+        const data = await request("/api/sessions/" + encodeURIComponent(sessionId) + "/messages", {
+          method: "POST",
+          body: { message, agent, wait },
+        });
+        let task = data.task;
+        if (!task || !["succeeded", "failed", "cancelled"].includes(task.status)) {
+          task = await waitForTask(data.task_id);
+        }
+        placeholder.remove();
+        if (task.status === "succeeded") {
+          await refreshSessions(sessionId);
+        } else if (task.status === "cancelled") {
+          addChat("error", "任务已取消：" + (task.error || "任务已取消"), task.id);
+        } else {
+          addChat("error", "任务失败：" + (task.error || "未知错误"), task.id);
+        }
+        refreshTasks(true);
+      } catch (err) {
+        placeholder.remove();
+        addChat("error", "请求失败：" + (err.message || "未知错误"), agent);
       }
-      refreshTasks(true);
     } catch (err) {
-      placeholder.remove();
-      addChat("error", "请求失败：" + (err.message || "未知错误"), agent);
+      toast(err.message || "创建会话失败", true);
     } finally {
       if (button) button.disabled = false;
       input.focus();
@@ -568,6 +668,7 @@
 
   function renderCurrentView() {
     if (state.view === "dashboard") renderDashboard();
+    else if (state.view === "chat") loadChatHistory().catch((err) => toast(err.message || "读取会话失败", true));
     else if (state.view === "tasks") { renderTaskList(); if (state.selectedTaskId) loadTaskDetail(state.selectedTaskId, true); }
     else if (state.view === "workflows") renderWorkflows();
     else if (state.view === "triggers") renderTriggers();
@@ -576,7 +677,7 @@
 
   const VIEW_META = {
     dashboard: ["总览", "连接器、任务与能力清单摘要"],
-    chat: ["对话", "通过 Hub 任务编排调用默认或命名子智能体"],
+    chat: ["对话", "持久化多轮会话，保留上下文并可由 Hub 任务编排执行"],
     tasks: ["任务", "后台任务、取消、恢复与工作流节点状态"],
     workflows: ["工作流", "配置好的 DAG 工作流与模板输入"],
     triggers: ["触发器", "interval / once / event 触发器与事件投递"],
@@ -595,7 +696,10 @@
     $("view-title").textContent = meta[0];
     $("view-subtitle").textContent = meta[1];
     renderCurrentView();
-    if (view === "chat") $("chat-input").focus();
+    if (view === "chat") {
+      refreshSessions(state.currentSessionId).catch((err) => toast(err.message || "读取会话失败", true));
+      $("chat-input").focus();
+    }
   }
 
   function initEvents() {
@@ -620,6 +724,30 @@
       toast("已刷新");
     });
     $("chat-form").addEventListener("submit", sendChat);
+    $("chat-session").addEventListener("change", async (event) => {
+      state.currentSessionId = event.target.value || null;
+      try { await loadChatHistory(); }
+      catch (err) { toast(err.message || "读取会话失败", true); }
+    });
+    $("chat-new-btn").addEventListener("click", createSession);
+    $("chat-clear-btn").addEventListener("click", async () => {
+      if (!state.currentSessionId) { toast("当前没有会话"); return; }
+      try {
+        await request("/api/sessions/" + encodeURIComponent(state.currentSessionId) + "/clear", { method: "POST", body: {} });
+        await refreshSessions(state.currentSessionId);
+        toast("已清空当前会话历史");
+      } catch (err) { toast(err.message, true); }
+    });
+    $("chat-delete-btn").addEventListener("click", async () => {
+      if (!state.currentSessionId) { toast("当前没有会话"); return; }
+      if (!window.confirm("确定删除当前会话及其历史吗？")) return;
+      try {
+        await request("/api/sessions/" + encodeURIComponent(state.currentSessionId), { method: "DELETE" });
+        state.currentSessionId = null;
+        await refreshSessions(null);
+        toast("已删除会话");
+      } catch (err) { toast(err.message, true); }
+    });
     $("chat-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();

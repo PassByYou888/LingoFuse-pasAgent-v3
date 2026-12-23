@@ -32,6 +32,7 @@ try:
     from hub_orchestrator import OrchestrationError, WorkflowError
     from hub_mcp_server import HubMCPHandler
     from hub_runtime import HubRuntime
+    from hub_sessions import ChatSessionError
     from hub_triggers import TriggerError
 except ImportError:  # pragma: no cover - package import fallback
     from .hub_auth import AuthError, AuthPrincipal, HubAuthManager  # type: ignore
@@ -47,6 +48,7 @@ except ImportError:  # pragma: no cover - package import fallback
     from .hub_orchestrator import OrchestrationError, WorkflowError  # type: ignore
     from .hub_mcp_server import HubMCPHandler  # type: ignore
     from .hub_runtime import HubRuntime  # type: ignore
+    from .hub_sessions import ChatSessionError  # type: ignore
     from .hub_triggers import TriggerError  # type: ignore
 
 
@@ -163,6 +165,7 @@ class HubServerApp:
             TriggerError,
             CheckpointError,
             EvalError,
+            ChatSessionError,
         ) as exc:
             message = str(exc)
             status = 404 if ("不存在" in message or "未知工作流" in message) else 400
@@ -253,6 +256,7 @@ class HubServerApp:
         runtime = self._runtime_for(principal)
         orchestrator = runtime.orchestrator
         triggers = runtime.triggers
+        sessions = runtime.chat_sessions
 
         if method == "GET" and parts == ["health"]:
             return 200, runtime.health()
@@ -299,6 +303,85 @@ class HubServerApp:
                 "count": len(records),
                 "records": records,
             }
+        if method == "GET" and parts == ["sessions"]:
+            HubAuthManager.require(principal, "viewer")
+            if sessions is None:
+                return 200, {"sessions": [], "count": 0}
+            raw_limit = (query.get("limit") or [""])[0]
+            limit: Optional[int] = None
+            if raw_limit:
+                try:
+                    limit = max(1, min(200, int(raw_limit)))
+                except ValueError:
+                    limit = None
+            listed = sessions.list(limit=limit)
+            return 200, {"sessions": listed, "count": len(listed)}
+        if method == "POST" and parts == ["sessions"]:
+            HubAuthManager.require(principal, "operator")
+            if sessions is None or orchestrator is None:
+                raise HubServerError("多轮会话未启用")
+            payload = self._json_body(body)
+            agent = str(payload.get("agent") or "default").strip() or "default"
+            if agent != "default" and agent not in orchestrator.subagents:
+                raise OrchestrationError(f"未知子智能体：{agent}")
+            session = sessions.create(
+                title=str(payload.get("title") or ""),
+                agent=agent,
+                metadata={
+                    "source": "web-api",
+                    "user": principal.user,
+                },
+            )
+            return 200, {"ok": True, "session": session}
+        if method == "POST" and len(parts) == 3 and parts[0] == "sessions" and parts[2] == "clear":
+            HubAuthManager.require(principal, "operator")
+            if sessions is None:
+                raise HubServerError("多轮会话未启用")
+            return 200, {"ok": True, "session": sessions.clear(parts[1])}
+        if method == "POST" and len(parts) == 3 and parts[0] == "sessions" and parts[2] == "messages":
+            HubAuthManager.require(principal, "operator")
+            if sessions is None or orchestrator is None:
+                raise HubServerError("多轮会话未启用")
+            payload = self._json_body(body)
+            message = str(payload.get("message") or payload.get("prompt") or "").strip()
+            if not message:
+                raise HubServerError("message 不能为空")
+            current = sessions.get(parts[1])
+            agent = str(payload.get("agent") or current.get("agent") or "default").strip() or "default"
+            task = orchestrator.submit_chat(
+                parts[1],
+                message,
+                agent=agent,
+                metadata={"source": "web-chat", "user": principal.user},
+                wait=bool(payload.get("wait", True)),
+            )
+            return 200, {
+                "ok": True,
+                "session_id": parts[1],
+                "task": task,
+                "task_id": task["id"],
+            }
+        if len(parts) == 2 and parts[0] == "sessions":
+            if method == "GET":
+                HubAuthManager.require(principal, "viewer")
+                if sessions is None:
+                    raise HubServerError("多轮会话未启用")
+                return 200, {"ok": True, "session": sessions.get(parts[1])}
+            if method == "PATCH":
+                HubAuthManager.require(principal, "operator")
+                if sessions is None:
+                    raise HubServerError("多轮会话未启用")
+                payload = self._json_body(body)
+                return 200, {
+                    "ok": True,
+                    "session": sessions.rename(parts[1], str(payload.get("title") or "")),
+                }
+            if method == "DELETE":
+                HubAuthManager.require(principal, "operator")
+                if sessions is None:
+                    raise HubServerError("多轮会话未启用")
+                sessions.delete(parts[1])
+                return 200, {"ok": True, "session_id": parts[1]}
         if method == "GET" and parts == ["tasks"]:
             if orchestrator is None:
                 return 200, {"tasks": [], "count": 0}
@@ -356,6 +439,26 @@ class HubServerApp:
                 raise HubServerError("message 不能为空")
             agent = str(payload.get("agent") or "default").strip() or "default"
             wait = bool(payload.get("wait", True))
+            session_id = str(payload.get("session_id") or "").strip()
+            if session_id:
+                if sessions is None:
+                    raise HubServerError("多轮会话未启用")
+                current = sessions.get(session_id)
+                if not str(payload.get("agent") or "").strip():
+                    agent = str(current.get("agent") or "default")
+                task = orchestrator.submit_chat(
+                    session_id,
+                    message,
+                    agent=agent,
+                    metadata={"source": "web-chat", "user": principal.user},
+                    wait=wait,
+                )
+                return 200, {
+                    "ok": True,
+                    "session_id": session_id,
+                    "task": task,
+                    "task_id": task["id"],
+                }
             task = orchestrator.submit_agent(
                 name="web-chat",
                 prompt=message,
@@ -439,7 +542,7 @@ class HubHTTPServer(ThreadingHTTPServer):
 
 
 class HubRequestHandler(BaseHTTPRequestHandler):
-    server_version = "pasAgentHub/0.9"
+    server_version = "pasAgentHub/0.10"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -602,6 +705,12 @@ class HubRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler name
         self._handle("POST")
+
+    def do_PATCH(self) -> None:  # noqa: N802 - stdlib handler name
+        self._handle("PATCH")
+
+    def do_DELETE(self) -> None:  # noqa: N802 - stdlib handler name
+        self._handle("DELETE")
 
 
 def create_http_server(

@@ -79,6 +79,13 @@
 
       <section id="view-chat" class="view" hidden>
         <article class="panel chat-panel">
+          <div class="chat-controls chat-session-bar">
+            <label for="chat-session">会话</label>
+            <select id="chat-session"></select>
+            <button type="button" id="chat-new-btn" class="secondary small-btn">新建会话</button>
+            <button type="button" id="chat-clear-btn" class="ghost small-btn">清空历史</button>
+            <button type="button" id="chat-delete-btn" class="danger small-btn">删除会话</button>
+          </div>
           <div id="chat-log" class="chat-log"></div>
           <form id="chat-form" class="chat-form">
             <div class="chat-controls">

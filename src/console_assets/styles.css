@@ -219,8 +219,10 @@ code { background: #0a1424; padding: 1px 5px; border-radius: 5px; color: #ffd68a
 .kv .v { font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
 
 /* Chat */
-.chat-panel { display: grid; gap: 14px; min-height: calc(100vh - 150px); grid-template-rows: minmax(0, 1fr) auto; }
-.chat-log { overflow-y: auto; display: grid; gap: 12px; align-content: start; padding: 4px; min-height: 320px; max-height: calc(100vh - 360px); }
+.chat-panel { display: grid; gap: 14px; min-height: calc(100vh - 150px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.chat-session-bar { border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.chat-session-bar select { min-width: 220px; max-width: 420px; }
+.chat-log { overflow-y: auto; display: grid; gap: 12px; align-content: start; padding: 4px; min-height: 320px; max-height: calc(100vh - 400px); }
 .chat-empty { color: var(--muted); text-align: center; padding: 60px 20px; }
 .chat-msg { max-width: 86%; border-radius: 12px; padding: 10px 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .chat-msg.user { justify-self: end; background: #24406c; border: 1px solid #32568c; }
