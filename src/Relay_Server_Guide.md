@@ -132,7 +132,7 @@ python -X utf8 src/relay_server.py --providers local,deepseek --default-provider
 python -X utf8 src/relay_server.py --providers local --hub-config pasagent.hub.json --check
 ```
 
-启用 `--hub-config` 后，中转站不再自行只连 LingoFuse，而是通过 Hub 运行时加载完整连接器（内置工具、LingoFuse、MCP stdio/HTTP、计划与记忆工具），使用 Hub 的权限策略校验服务端工具调用，并把 Hub 能力清单放进 `status()`、`/health` 和 `/v1/capabilities` 的 `hub` 字段。第四阶段起 Hub 还会注册任务编排与触发器工具（`spawn_subagent`、`run_workflow`、`emit_hub_event` 等）；写入/执行类编排工具默认 `requires_approval`，中转站没有审批回调时默认拒绝，只读任务查询工具可用。第五阶段的 TUI、Web 控制台与 HTTP API 复用同一 Hub 运行时、编排存储、触发器与权限策略；`deployment` 段只服务于 `hub_server.py` 的监听地址、令牌鉴权与租户隔离，不会改变中转站的模型服务端口。未配置 `--hub-config` 时保持原有 `--mcp auto|on|off` 行为不变。
+启用 `--hub-config` 后，中转站不再自行只连 LingoFuse，而是通过 Hub 运行时加载完整连接器（内置工具、LingoFuse、MCP stdio/HTTP、计划与记忆工具），使用 Hub 的权限策略校验服务端工具调用，并把 Hub 能力清单放进 `status()`、`/health` 和 `/v1/capabilities` 的 `hub` 字段。第四阶段起 Hub 还会注册任务编排与触发器工具（`spawn_subagent`、`run_workflow`、`emit_hub_event` 等）；写入/执行类编排工具默认 `requires_approval`，中转站没有审批回调时默认拒绝，只读任务查询工具可用。第五阶段的 TUI、Web 控制台与 HTTP API 复用同一 Hub 运行时、编排存储、触发器与权限策略；`deployment` 段只服务于 `hub_server.py` 的监听地址、令牌鉴权与租户隔离，不会改变中转站的模型服务端口。第六阶段起 Hub 能力清单额外包含 `evaluation` 段（追踪、报告、基准套件、成本单价与门禁配置摘要），模型用量会随 `AgentResult` 与工作流结果记录并用于中心侧成本报表；中转站自身的 `/v1/stats` 与 Hub 的 `--metrics` 各自统计本进程请求与任务，两者共用同一份 Hub 配置但不会把令牌或密钥写入能力清单。未配置 `--hub-config` 时保持原有 `--mcp auto|on|off` 行为不变。
 
 可选地用 `--server-api-key` 或 `PASAGENT_RELAY_API_KEY` 保护 `/v1` 接口；请求需带 `Authorization: Bearer <key>` 或 `X-API-Key`。服务默认只监听本机回环地址，不会打印或记录密钥。
 
