@@ -195,7 +195,7 @@ python -X utf8 relay_chat_demo.py
 MCP 与智能体循环：
 
 - 中转站启动时按 `--mcp auto|on|off` 连接 LingoFuse/Pascal MCP 工具提供者；默认 `auto`，连接失败不影响普通路由。
-- 传入 `--hub-config` 时，由 Hub 运行时决定可用工具：内置工具、上下文工具、LingoFuse 以及配置的 MCP stdio/HTTP 服务都会进入服务端工具循环，并统一经过 Hub 的权限策略与审计；无审批回调的自动化流程默认拒绝 `requires_approval` 工具。
+- 传入 `--hub-config` 时，由 Hub 运行时决定可用工具：内置工具、上下文工具、LingoFuse 以及配置的 MCP stdio/HTTP 服务都会进入服务端工具循环，并统一经过 Hub 的权限策略与审计；无审批回调的自动化流程默认拒绝 `requires_approval` 工具与工作区外写入，Shell 命令必须落在 Hub 配置的命令白名单内，内置文件写入会创建检查点并可在失败时自动恢复；`agent.api_key` 与 MCP headers/env 使用 `env:`/`file:` 密钥引用时由 Hub 统一解析，能力清单只返回引用标签。
 - 普通请求默认开启 `pasagent_mcp`，会把 MCP 工具合并注入上游 `tools`。当模型返回的工具调用全部属于中转站持有的 MCP 工具时，中转站在服务端执行工具、回填 `role=tool` 消息并继续推理，直到得到最终回答。
 - 如果模型返回的工具调用属于客户端自带的 `tools`，中转站不执行，而是把 `tool_calls` 原样返回给客户端，保持标准 OpenAI 工具调用流程。
 - 请求带 `response_format` 时，`pasagent_mcp` 默认关闭，避免结构化输出与工具调用互相竞争；需要二者同时使用时，在请求里显式传 `"pasagent_mcp": true`。

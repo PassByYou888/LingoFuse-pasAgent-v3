@@ -59,7 +59,7 @@
 
 第二阶段，模型网关与连接器增强，已完成。已交付：MCP Streamable HTTP 传输（JSON 与 SSE 响应）、连接器健康检查、配置热重载、Hub 能力清单与工具注册接入 HTTP 中转站，以及中转站多模型 fallback、超时重试与指数退避、按 provider 限流、请求与令牌统计（`/v1/stats`）。
 
-第三阶段，安全与可靠执行。补工作区外写入二次确认、命令白名单模式、隔离执行环境、工具调用检查点与回滚、密钥引用方式和更细粒度的审批策略。所有高风险操作默认拒绝，用户显式开启后才允许。
+第三阶段，安全与可靠执行，已完成。已交付：工作区外写入默认拒绝与显式开启后的二次确认、Shell 命令白名单与元字符拦截、进程级隔离执行（净化环境变量、无 Shell argv 启动、工作区目录与超时约束）、文件写入检查点与回滚（`--checkpoints` 与 `--rollback`）、`env:`/`file:` 密钥引用与清单脱敏，以及按工具、风险、路径和命令匹配的细粒度 `allow`/`ask`/`deny` 审批规则。所有高风险操作默认拒绝，用户显式开启后才允许。
 
 第四阶段，任务编排与多智能体。在计划工具之上增加子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG，以及定时与事件触发。编排状态同样落入可审计存储。
 
@@ -67,19 +67,23 @@
 
 第六阶段，评测与运营。补真实任务基准、轨迹回放、结构化追踪、成本与成功率报表、连接器兼容矩阵和回归门禁。没有评测数据的优化不进入默认路径。
 
-## 五、第一、二阶段已落地模块
+## 五、第一、二、三阶段已落地模块
 
 - `src/hub_contracts.py`：连接器描述与能力清单契约。
-- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成。
-- `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截和 JSONL 审计。
+- `src/hub_config.py`：`pasagent.hub.json` 加载、校验和能力清单生成，含安全策略与密钥引用声明。
+- `src/hub_policy.py`：只读、标准、询问、信任四种权限模式，危险命令拦截、命令白名单、工作区外写入二次确认、细粒度审批规则和 JSONL 审计。
+- `src/hub_secrets.py`：`env:NAME` 与 `file:path` 密钥引用解析，清单只输出引用标签不输出明文。
+- `src/hub_checkpoint.py`：工具写入前的文件检查点、失败自动恢复、显式回滚与历史清理。
+- `src/hub_execution.py`：进程级隔离执行，净化子进程环境、拒绝 Shell 元字符、显式 argv 启动与超时。
 - `src/hub_context.py`：项目规则加载、长期记忆读写与检索、计划清单工具、历史压缩。
-- `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册。
+- `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册，HTTP headers 与 stdio env 支持密钥引用。
 - `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载。
-- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--prompt` 和 `--interactive` 入口；交互模式支持 `/health` 与 `/reload`。
-- `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册、权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单；新增 `--fallback`、`--max-retries`、`--retry-backoff-ms`、`--rate-limit-rpm`，暴露 `/v1/stats`，响应附带 `pasagent.gateway`。
+- `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--checkpoints`、`--rollback`、`--prompt` 和 `--interactive` 入口；交互模式支持 `/health`、`/reload`、`/checkpoints` 与 `/rollback`。
+- `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册与权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单；新增 `--fallback`、`--max-retries`、`--retry-backoff-ms`、`--rate-limit-rpm`，暴露 `/v1/stats`，响应附带 `pasagent.gateway`。
 - `src/relay_gateway.py`：纯标准库重试策略、滑动窗口限流器、令牌用量归一化与网关统计器。
-- `pasagent.hub.example.json`：可直接复制修改的示例配置。
+- `pasagent.hub.example.json`：可直接复制修改的示例配置，含完整 `security` 段。
 - `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
+- `tests/test_hub_security.py`：工作区外写入、命令白名单、细粒度审批、密钥引用、检查点回滚和隔离执行测试。
 - `tests/test_relay_gateway.py`：重试、fallback、限流、流式首包前容错、工具副作用保护、令牌统计与 CLI 配置测试。
 
 ## 六、配置与使用示例
@@ -98,6 +102,26 @@
     "memory_file": ".pasagent/memory.jsonl",
     "plan_file": ".pasagent/plan.json",
     "audit_file": ".pasagent/audit.jsonl"
+  },
+  "security": {
+    "allow_outside_workspace": false,
+    "command_mode": "allowlist",
+    "command_allowlist": ["git", "python"],
+    "approval_rules": [
+      {"tool": "write_text_file", "path_prefix": "docs/", "action": "allow"}
+    ],
+    "execution": {
+      "isolation": true,
+      "inherit_env": false,
+      "env": {}
+    },
+    "checkpoints": {
+      "enabled": true,
+      "dir": ".pasagent/checkpoints",
+      "max_entries": 50,
+      "auto_restore_on_failure": true
+    },
+    "secrets": {"allow_env": true, "allow_file": true}
   },
   "sources": {
     "builtin": {"enabled": true, "allow_write": true},
@@ -134,19 +158,30 @@ python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --check
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --manifest
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --list-tools
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --health
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --checkpoints
+python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --rollback cp_20261223_120000_ab12cd34
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查工作区状态"
 python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.json --check
 python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasagent.hub.json --fallback deepseek/deepseek-chat --max-retries 2 --rate-limit-rpm 60 --check
 ```
 
-交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接。
+交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接；输入 `/checkpoints` 查看写入检查点，输入 `/rollback CHECKPOINT_ID` 回滚到指定检查点的文件状态。
 
 权限模式说明：
 
 - `readonly`：只允许只读工具，写入和执行一律拒绝。
-- `standard`：允许已注册工具，但拦截高危命令；带 `requires_approval` 的工具默认拒绝，除非配置了审批回调；配置 `trusted` 可完全放行。
+- `standard`：允许已注册工具，但硬性拦截高危命令与白名单外命令；带 `requires_approval` 的工具默认拒绝，除非配置了审批回调或显式 `allow` 规则。
 - `ask`：除只读工具外全部进入审批回调，无回调时拒绝。
-- `trusted`：完全信任，仅建议在隔离环境和明确受控任务中使用。
+- `trusted`：完全信任，仅建议在隔离环境和明确受控任务中使用；高危命令、命令白名单与工作区外写入二次确认仍然生效。
+
+第三阶段安全配置说明：
+
+- `security.allow_outside_workspace` 默认为 `false`。设为 `true` 后，每次工作区外写入仍必须通过审批回调二次确认；没有回调时拒绝。`write_text_file` 只有在 Runtime 同时启用该开关时才会放开路径边界。
+- `security.command_mode` 在 Hub 配置中默认为 `allowlist`，`command_allowlist` 为空时拒绝所有 Shell 命令；`denylist` 仅保留高危模式拦截，适合兼容旧配置。白名单模式下会拒绝管道、重定向、命令串联等 Shell 元字符。
+- `security.execution.isolation` 默认为 `true`，子进程使用净化环境变量、无 Shell 的显式 argv 启动、工作区工作目录和超时限制；这是进程级隔离，不是容器或虚拟化沙箱。`security.execution.env` 中的值支持 `env:`/`file:` 密钥引用，并在净化后显式注入子进程。
+- `security.checkpoints` 默认开启。`write_text_file` 调用前保存目标文件快照，成功后记录 `checkpoint_id`，失败自动恢复；可用 `--checkpoints` 查看，用 `--rollback` 回滚。检查点只覆盖内置文本文件写入，不覆盖 MCP、LingoFuse 或 Shell/Python 对文件系统的任意副作用。
+- `agent.api_key`、MCP HTTP `headers` 与 stdio `env` 支持 `env:NAME` 或 `file:path` 引用；能力清单只展示 `api_key_ref` 引用标签，不输出解析后的密钥明文。
+- `security.approval_rules` 按顺序匹配 `tool`、`risk`、`path_prefix`、`path_glob`、`command_prefix`、`command_glob`，动作可选 `allow`、`ask`、`deny`。硬性高危命令拦截、命令白名单与工作区外写入二次确认不能被 `allow` 规则绕过。
 
 ## 七、后续扩展验收标准
 
@@ -173,6 +208,6 @@ python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasag
 
 ## 八、当前边界与下一步
 
-当前不包含多租户、任务队列、沙箱隔离、自动摘要模型、子智能体和可视化界面。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
+当前不包含多租户、任务队列、容器级沙箱、自动摘要模型、子智能体和可视化界面；隔离执行目前是进程级净化与无 Shell 启动，第四阶段任务编排将在此基础上增加后台任务、取消与恢复。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-第二阶段已完成 Hub 能力清单接入 HTTP 中转站、Streamable HTTP MCP（JSON/SSE 响应）、连接器健康检查与配置热重载，以及模型网关的多模型 fallback、超时重试、限流与令牌统计。下一步优先进入第三阶段安全与可靠执行：补工作区外写入二次确认、命令白名单、检查点与回滚，并把权限审批接到交互式 CLI 和未来的 Web 控制台；随后扩展第四阶段的任务编排与多智能体。
+第三阶段已完成安全与可靠执行：工作区外写入二次确认、命令白名单、进程级隔离执行、文件写入检查点与回滚、密钥引用与清单脱敏、细粒度审批规则。下一步进入第四阶段任务编排与多智能体：子智能体、任务分派、并行工具调用、后台任务、取消与恢复、工作流 DAG，以及定时与事件触发。
