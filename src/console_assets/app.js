@@ -373,6 +373,62 @@
     return box;
   }
 
+  async function streamTaskEvents(taskId, onEvent) {
+    const headers = { Accept: "text/event-stream" };
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/events", {
+      method: "GET",
+      headers,
+    });
+    if (!response.ok) {
+      let data = null;
+      try { data = await response.json(); } catch (err) { data = null; }
+      throw new Error((data && data.error) ? data.error : ("HTTP " + response.status));
+    }
+    if (!response.body) throw new Error("当前浏览器不支持流式响应");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let completed = false;
+
+    function consume(block) {
+      let eventName = "message";
+      let frameId = null;
+      const dataLines = [];
+      for (const rawLine of block.split(/\r?\n/)) {
+        if (!rawLine || rawLine.startsWith(":")) continue;
+        const colon = rawLine.indexOf(":");
+        const field = colon >= 0 ? rawLine.slice(0, colon) : rawLine;
+        let value = colon >= 0 ? rawLine.slice(colon + 1) : "";
+        if (value.startsWith(" ")) value = value.slice(1);
+        if (field === "event") eventName = value;
+        else if (field === "data") dataLines.push(value);
+        else if (field === "id") frameId = value;
+      }
+      if (!dataLines.length) return;
+      let payload = null;
+      try { payload = JSON.parse(dataLines.join("\n")); }
+      catch (err) { return; }
+      if (eventName === "stream_end") completed = true;
+      onEvent(eventName, payload, frameId);
+    }
+
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        consume(block);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim()) consume(buffer);
+    return completed;
+  }
+
   async function waitForTask(taskId) {
     for (let i = 0; i < 180; i += 1) {
       const task = await request("/api/tasks/" + encodeURIComponent(taskId));
@@ -400,22 +456,56 @@
       const sessionId = state.currentSessionId;
       input.value = "";
       addChat("user", message, "你 · " + agent);
-      const placeholder = addChat("assistant", "思考中…", agent + " · 任务执行中");
+      const placeholder = addChat("assistant", wait ? "正在连接模型…" : "任务已提交后台运行", agent + " · 实时输出");
+      const metaNode = placeholder.querySelector(".chat-meta");
+      const bodyNode = placeholder.lastChild;
+      let streamed = "";
+      let hadContent = false;
       try {
         const data = await request("/api/sessions/" + encodeURIComponent(sessionId) + "/messages", {
           method: "POST",
-          body: { message, agent, wait },
+          body: { message, agent, wait: false },
         });
         let task = data.task;
-        if (!task || !["succeeded", "failed", "cancelled"].includes(task.status)) {
-          task = await waitForTask(data.task_id);
+        if (wait && !["succeeded", "failed", "cancelled"].includes(task.status)) {
+          await streamTaskEvents(data.task_id, (eventName, payload) => {
+            if (eventName === "content") {
+              streamed += String(payload.text || "");
+              hadContent = true;
+              bodyNode.textContent = streamed;
+              const log = $("chat-log");
+              log.scrollTop = log.scrollHeight;
+            } else if (eventName === "reasoning") {
+              if (metaNode) metaNode.textContent = agent + " · 思考中…";
+            } else if (eventName === "stage") {
+              if (metaNode) metaNode.textContent = agent + " · 第 " + (payload.step || 1) + " 步";
+            } else if (eventName === "tool_call") {
+              if (metaNode) metaNode.textContent = agent + " · 调用工具 " + (payload.name || "");
+            } else if (eventName === "tool_result") {
+              if (metaNode) metaNode.textContent = agent + " · 工具 " + (payload.name || "") + (payload.ok ? " 完成" : " 失败");
+            } else if (eventName === "task_finished" && payload.answer) {
+              if (payload.answer.length > streamed.length) {
+                streamed = String(payload.answer);
+                hadContent = true;
+                bodyNode.textContent = streamed;
+              }
+            }
+          });
+          task = await request("/api/tasks/" + encodeURIComponent(data.task_id));
+        } else if (!["succeeded", "failed", "cancelled"].includes(task.status)) {
+          bodyNode.textContent = "任务已在后台运行：" + data.task_id;
+          toast("任务已在后台运行：" + data.task_id);
         }
-        placeholder.remove();
         if (task.status === "succeeded") {
+          const answer = task.result && task.result.answer;
+          if (answer && (!hadContent || answer.length > streamed.length)) bodyNode.textContent = answer;
+          if (!bodyNode.textContent) bodyNode.textContent = "（无回答内容）";
           await refreshSessions(sessionId);
         } else if (task.status === "cancelled") {
+          placeholder.remove();
           addChat("error", "任务已取消：" + (task.error || "任务已取消"), task.id);
-        } else {
+        } else if (task.status === "failed") {
+          placeholder.remove();
           addChat("error", "任务失败：" + (task.error || "未知错误"), task.id);
         }
         refreshTasks(true);

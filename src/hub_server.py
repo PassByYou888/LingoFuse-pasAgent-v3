@@ -54,6 +54,7 @@ except ImportError:  # pragma: no cover - package import fallback
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+STREAM_TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
 
 class HubServerError(RuntimeError):
@@ -542,7 +543,7 @@ class HubHTTPServer(ThreadingHTTPServer):
 
 
 class HubRequestHandler(BaseHTTPRequestHandler):
-    server_version = "pasAgentHub/0.10"
+    server_version = "pasAgentHub/0.11"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -636,6 +637,156 @@ class HubRequestHandler(BaseHTTPRequestHandler):
         alt = self.headers.get("X-Hub-Token")
         return alt.strip() if alt and alt.strip() else None
 
+    @staticmethod
+    def _sse_frame(event: Dict[str, Any]) -> bytes:
+        event_type = str(event.get("type") or "message").replace("\r", " ").replace("\n", " ")
+        payload = json.dumps(event, ensure_ascii=False, default=str)
+        lines = []
+        if event.get("seq") is not None:
+            lines.append(f"id: {event.get('seq')}")
+        lines.append(f"event: {event_type}")
+        lines.append("data: " + payload)
+        return ("\n".join(lines) + "\n\n").encode("utf-8")
+
+    def _stream_error(self, status: int, message: str) -> None:
+        self._send_json(status, {"ok": False, "error": message})
+
+    def _stream_task_events(self, task_id: str) -> None:
+        """Serve ``GET /api/tasks/<id>/events`` as a Server-Sent Events stream."""
+        app: HubServerApp = self.server.app
+        try:
+            principal = app.auth.authenticate(self._bearer_token())
+        except AuthError as exc:
+            self._stream_error(exc.status, str(exc))
+            return
+        try:
+            app.auth.require(principal, "viewer")
+        except AuthError as exc:
+            self._stream_error(exc.status, str(exc))
+            return
+        runtime = app.runtimes.get(principal.tenant)
+        if runtime is None:
+            self._stream_error(403, f"租户不存在：{principal.tenant}")
+            return
+        orchestrator = runtime.orchestrator
+        if orchestrator is None:
+            self._stream_error(400, "编排功能未启用")
+            return
+        try:
+            task = orchestrator.get_task(task_id)
+        except OrchestrationError as exc:
+            message = str(exc)
+            self._stream_error(404 if "不存在" in message else 400, message)
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
+        raw_after = (query.get("after") or ["0"])[0]
+        try:
+            after = max(0, int(raw_after or 0))
+        except ValueError:
+            self._stream_error(400, "after 必须是整数")
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.close_connection = True
+
+        def write_bytes(data: bytes) -> bool:
+            try:
+                self.wfile.write(data)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return False
+
+        def terminal_event(current: Dict[str, Any]) -> Dict[str, Any]:
+            result = current.get("result")
+            if not isinstance(result, dict):
+                result = {}
+            return {
+                "type": "task_finished",
+                "task_id": task_id,
+                "status": str(current.get("status") or ""),
+                "error": str(current.get("error") or ""),
+                "steps": int(result.get("steps") or 0),
+                "answer": str(result.get("answer") or ""),
+            }
+
+        if not write_bytes(self._sse_frame({
+            "type": "open",
+            "task_id": task_id,
+            "status": str(task.get("status") or ""),
+        })):
+            return
+
+        last_seq = after
+        sent_terminal = False
+        while True:
+            events, closed = orchestrator.events.wait(
+                task_id, after=last_seq, timeout=15.0
+            )
+            for event in events:
+                if not write_bytes(self._sse_frame(event)):
+                    return
+                try:
+                    last_seq = max(last_seq, int(event.get("seq") or 0))
+                except (TypeError, ValueError):
+                    pass
+                if event.get("type") in ("task_finished", "task_error"):
+                    sent_terminal = True
+            if closed:
+                try:
+                    task = orchestrator.get_task(task_id)
+                except OrchestrationError:
+                    task = task or {}
+                if not sent_terminal and task.get("status") in STREAM_TERMINAL_STATUSES:
+                    if not write_bytes(self._sse_frame(terminal_event(task))):
+                        return
+                    sent_terminal = True
+                if not write_bytes(self._sse_frame({
+                    "type": "stream_end",
+                    "task_id": task_id,
+                    "status": str(task.get("status") or ""),
+                    "seq": last_seq,
+                })):
+                    return
+                return
+            if events:
+                continue
+            try:
+                task = orchestrator.get_task(task_id)
+            except OrchestrationError:
+                return
+            status = str(task.get("status") or "")
+            if status in STREAM_TERMINAL_STATUSES:
+                remaining, closed_now = orchestrator.events.snapshot(task_id, after=last_seq)
+                for event in remaining:
+                    if not write_bytes(self._sse_frame(event)):
+                        return
+                    last_seq = max(last_seq, int(event.get("seq") or last_seq))
+                    if event.get("type") in ("task_finished", "task_error"):
+                        sent_terminal = True
+                if not sent_terminal and not closed_now:
+                    if not write_bytes(self._sse_frame(terminal_event(task))):
+                        return
+                    sent_terminal = True
+                if not write_bytes(self._sse_frame({
+                    "type": "stream_end",
+                    "task_id": task_id,
+                    "status": status,
+                    "seq": last_seq,
+                })):
+                    return
+                return
+            if not write_bytes(b": keep-alive\n\n"):
+                return
+
     def _handle(self, method: str) -> None:
         app: HubServerApp = self.server.app
         parsed = urllib.parse.urlsplit(self.path)
@@ -649,6 +800,20 @@ class HubRequestHandler(BaseHTTPRequestHandler):
         if method == "GET" and path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
             return
+        if method == "GET" and path.startswith("/api/tasks/"):
+            segments = [
+                urllib.parse.unquote(part)
+                for part in path.strip("/").split("/")
+                if part
+            ]
+            if (
+                len(segments) == 4
+                and segments[0] == "api"
+                and segments[1] == "tasks"
+                and segments[3] == "events"
+            ):
+                self._stream_task_events(segments[2])
+                return
         is_mcp = path.rstrip("/") == "/mcp"
         if is_mcp and method != "POST":
             self._send_bytes(

@@ -27,8 +27,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 try:
     from agent_tools import ToolRegistry, ToolSpec
+    from hub_events import TaskEventBus
 except ImportError:  # pragma: no cover - package import fallback
     from .agent_tools import ToolRegistry, ToolSpec  # type: ignore
+    from .hub_events import TaskEventBus  # type: ignore
 
 
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
@@ -446,6 +448,91 @@ class Orchestrator:
         self._cancel_events: Dict[str, threading.Event] = {}
         self._done_events: Dict[str, threading.Event] = {}
         self._threads: Dict[str, threading.Thread] = {}
+        self.events = TaskEventBus()
+
+    # -- streaming events --------------------------------------------------
+
+    def _publish_event(self, task_id: str, event_type: str, **fields: Any) -> None:
+        payload: Dict[str, Any] = {"type": event_type}
+        for key, value in fields.items():
+            if value is not None:
+                payload[key] = _sanitize(value)
+        try:
+            self.events.publish(task_id, payload)
+        except Exception:
+            # Streaming progress must never break task execution.
+            pass
+
+    def _agent_event_sink(
+        self,
+        task_id: str,
+        *,
+        session_id: str = "",
+    ) -> Callable[[Dict[str, Any]], None]:
+        """Translate LocalAgent progress callbacks into bounded Hub events."""
+
+        def on_event(event: Dict[str, Any]) -> None:
+            if not isinstance(event, dict):
+                return
+            etype = str(event.get("type") or "")
+            extra: Dict[str, Any] = {}
+            if session_id:
+                extra["session_id"] = session_id
+            if etype in ("content", "reasoning"):
+                text = str(event.get("text") or "")
+                if text:
+                    self._publish_event(task_id, etype, text=text, **extra)
+            elif etype == "stage":
+                self._publish_event(
+                    task_id,
+                    "stage",
+                    step=int(event.get("step") or 0),
+                    max_steps=int(event.get("max_steps") or 0),
+                    tools=bool(event.get("tools")),
+                    provider=str(event.get("provider") or ""),
+                    model=str(event.get("model") or ""),
+                    **extra,
+                )
+            elif etype == "tool_call":
+                self._publish_event(
+                    task_id,
+                    "tool_call",
+                    name=str(event.get("name") or ""),
+                    arguments=event.get("arguments"),
+                    step=event.get("step"),
+                    **extra,
+                )
+            elif etype == "tool_result":
+                self._publish_event(
+                    task_id,
+                    "tool_result",
+                    name=str(event.get("name") or ""),
+                    ok=bool(event.get("ok")),
+                    preview=str(event.get("preview") or "")[:600],
+                    step=event.get("step"),
+                    **extra,
+                )
+            elif etype == "error":
+                self._publish_event(
+                    task_id,
+                    "agent_error",
+                    message=str(event.get("message") or "")[:1200],
+                    **extra,
+                )
+            elif etype == "turn_end":
+                result = event.get("result")
+                if not isinstance(result, dict):
+                    result = {}
+                self._publish_event(
+                    task_id,
+                    "turn_end",
+                    ok=bool(result.get("ok")),
+                    steps=int(result.get("steps") or 0),
+                    error=str(result.get("error") or "")[:600],
+                    **extra,
+                )
+
+        return on_event
 
     # -- sub-agents -------------------------------------------------------
 
@@ -476,6 +563,7 @@ class Orchestrator:
         prompt: str,
         agent_name: str,
         cancel_event: threading.Event,
+        on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Dict[str, Any]:
         name = self._validate_agent_name(agent_name)
         agent = self.agent_factory(name)
@@ -484,9 +572,12 @@ class Orchestrator:
         try:
             run_turn = getattr(agent, "run_turn")
             try:
-                result = run_turn(prompt, cancel_event=cancel_event)
+                kwargs: Dict[str, Any] = {"cancel_event": cancel_event}
+                if on_event is not None:
+                    kwargs["on_event"] = on_event
+                result = run_turn(prompt, **kwargs)
             except TypeError as exc:
-                if "cancel_event" not in str(exc):
+                if "cancel_event" not in str(exc) and "on_event" not in str(exc):
                     raise
                 result = run_turn(prompt)
             return _compact_agent_result(_agent_result_to_dict(result))
@@ -587,6 +678,14 @@ class Orchestrator:
             "task_started",
             {"agent": agent_name, "attempt": attempts, "session_id": session_id},
         )
+        self._publish_event(
+            task_id,
+            "task_started",
+            agent=agent_name,
+            attempt=attempts,
+            session_id=session_id,
+            kind="chat",
+        )
         try:
             assert self.chat_sessions is not None
             raw_result = self.chat_sessions.run_turn(
@@ -595,6 +694,7 @@ class Orchestrator:
                 agent_name,
                 self.agent_factory,
                 cancel_event=cancel_event,
+                on_event=self._agent_event_sink(task_id, session_id=session_id),
                 task_id=task_id,
             )
             data = _compact_agent_result(raw_result)
@@ -610,6 +710,13 @@ class Orchestrator:
                 error=error,
             )
             self.store.record_event(task_id, "task_finished", {"status": status, "error": error})
+            self._publish_event(
+                task_id,
+                "task_finished",
+                status=status,
+                error=error,
+                session_id=session_id,
+            )
             return
         if cancel_event.is_set():
             status = "cancelled"
@@ -641,6 +748,15 @@ class Orchestrator:
                 "session_id": session_id,
             },
         )
+        self._publish_event(
+            task_id,
+            "task_finished",
+            status=status,
+            steps=int(data.get("steps") or 0),
+            error=error,
+            session_id=session_id,
+            answer=str(data.get("answer") or ""),
+        )
 
     def _run_agent_task(
         self,
@@ -662,8 +778,20 @@ class Orchestrator:
             result=None,
         )
         self.store.record_event(task_id, "task_started", {"agent": agent_name, "attempt": attempts})
+        self._publish_event(
+            task_id,
+            "task_started",
+            agent=agent_name,
+            attempt=attempts,
+            kind="agent",
+        )
         try:
-            data = self._call_agent_once(prompt, agent_name, cancel_event)
+            data = self._call_agent_once(
+                prompt,
+                agent_name,
+                cancel_event,
+                on_event=self._agent_event_sink(task_id),
+            )
         except Exception as exc:
             cancelled = cancel_event.is_set()
             status = "cancelled" if cancelled else "failed"
@@ -676,6 +804,7 @@ class Orchestrator:
                 error=error,
             )
             self.store.record_event(task_id, "task_finished", {"status": status, "error": error})
+            self._publish_event(task_id, "task_finished", status=status, error=error)
             return
         if cancel_event.is_set():
             status = "cancelled"
@@ -697,6 +826,14 @@ class Orchestrator:
             task_id,
             "task_finished",
             {"status": status, "steps": data.get("steps", 0), "error": error},
+        )
+        self._publish_event(
+            task_id,
+            "task_finished",
+            status=status,
+            steps=int(data.get("steps") or 0),
+            error=error,
+            answer=str(data.get("answer") or ""),
         )
 
     def run_workflow(
@@ -1093,9 +1230,11 @@ class Orchestrator:
                         error=error,
                     )
                     self.store.record_event(task_id, "task_error", {"error": error})
+                    self._publish_event(task_id, "task_finished", status=status, error=error)
                 except Exception:
                     pass
             finally:
+                self.events.close(task_id)
                 done_event.set()
 
         thread = threading.Thread(
@@ -1212,6 +1351,7 @@ class Orchestrator:
                 if self.chat_sessions is not None
                 else ""
             ),
+            "event_stream": self.events.stats(),
         }
 
     # -- tools ------------------------------------------------------------
