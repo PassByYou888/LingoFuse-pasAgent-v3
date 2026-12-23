@@ -11,7 +11,7 @@
 - HTTP 中转站 `src/relay_server.py`，提供模型路由、能力查询、MCP 工具循环和流式输出。
 - LingoFuse 语言中间件桥，当前可把 Pascal 侧工具作为 MCP 工具挂入智能体。
 
-当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载与中转站能力接入）：
+当时识别出的应用中枢缺口（第一阶段已补齐中枢地基，第二阶段已补齐 MCP HTTP/SSE、连接器健康检查、配置热重载、中转站能力接入，以及多模型 fallback、超时重试、限流与令牌统计）：
 
 
 - 统一的连接器描述与能力清单，无法一眼看清当前挂了哪些语言、协议、工具和风险等级。
@@ -24,7 +24,7 @@
 
 1. 接口层。CLI、HTTP 中转站、未来的 TUI、Web 和桌面应用只调用中枢运行时，不直接操作具体模型或工具。桌面界面若使用 Delphi 或 Lazarus，必须遵守“设计器 + 代码”红线，窗体设计文件与源码成对提交。
 2. 运行时编排层。`LocalAgent` 负责多步循环、工具调用、结构化输出和多模态；`HubRuntime` 负责把配置组装成可运行实例。编排能力（计划、子智能体、后台任务、工作流）在这一层扩展。
-3. 模型网关层。`providers.py` 统一模型接入，`relay_server.py` 对外提供 OpenAI 兼容接口。后续只在此层增加多模型 fallback、重试、限流、成本统计和路由策略。
+3. 模型网关层。`providers.py` 统一模型接入，`relay_server.py` 对外提供 OpenAI 兼容接口，`relay_gateway.py` 提供重试、fallback、限流与统计。后续只在此层继续增加成本预算、缓存和更复杂的路由策略。
 4. 工具与连接器层。所有工具最终注册为 `ToolSpec`，附带来源、连接器、语言、风险等级和是否需要审批。连接器有三种形态：Python 内置工具、LingoFuse 语言桥、标准 MCP 服务。
 5. 上下文与记忆层。`HubContext` 统一组装系统提示、项目规则、计划、长期记忆和压缩后的历史。后续可在不改变工具协议的前提下替换为向量检索或更强的摘要器。
 6. 治理与观测层。`PermissionPolicy` 负责风险分级、危险命令拦截、审批回调和 JSONL 审计；后续扩展沙箱、检查点、回滚、令牌与成本统计。
@@ -57,7 +57,7 @@
 
 第一阶段，中枢地基，已在本轮落地。交付配置驱动的 `HubConfig`、`HubRuntime`、能力清单、权限策略与审计、项目规则、长期记忆、计划工具、通用 stdio MCP 客户端和 `pasagent_hub.py` CLI。目标是把扩展边界固定下来。
 
-第二阶段，模型网关与连接器增强（进行中）。已完成：为 MCP 增加 Streamable HTTP 传输（JSON 与 SSE 响应）、连接器健康检查、配置热重载，以及把 Hub 能力清单与工具注册接入 HTTP 中转站。仍待补：多模型 fallback、超时重试、限流与令牌统计。
+第二阶段，模型网关与连接器增强，已完成。已交付：MCP Streamable HTTP 传输（JSON 与 SSE 响应）、连接器健康检查、配置热重载、Hub 能力清单与工具注册接入 HTTP 中转站，以及中转站多模型 fallback、超时重试与指数退避、按 provider 限流、请求与令牌统计（`/v1/stats`）。
 
 第三阶段，安全与可靠执行。补工作区外写入二次确认、命令白名单模式、隔离执行环境、工具调用检查点与回滚、密钥引用方式和更细粒度的审批策略。所有高风险操作默认拒绝，用户显式开启后才允许。
 
@@ -76,9 +76,11 @@
 - `src/hub_mcp.py`：通用 MCP 客户端（stdio 与 Streamable HTTP，支持 JSON/SSE 响应和会话头）和工具注册。
 - `src/hub_runtime.py`：把配置组装为带策略和上下文的 `LocalAgent`；提供 `health()` 连接器健康检查与 `reload()` 配置热重载。
 - `src/pasagent_hub.py`：`--manifest`、`--check`、`--list-tools`、`--health`、`--prompt` 和 `--interactive` 入口；交互模式支持 `/health` 与 `/reload`。
-- `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册、权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单。
+- `src/relay_server.py`：新增 `--hub-config`，把 Hub 能力清单、工具注册、权限策略接入 HTTP 中转站，`/health` 与 `/v1/capabilities` 返回 `hub` 清单；新增 `--fallback`、`--max-retries`、`--retry-backoff-ms`、`--rate-limit-rpm`，暴露 `/v1/stats`，响应附带 `pasagent.gateway`。
+- `src/relay_gateway.py`：纯标准库重试策略、滑动窗口限流器、令牌用量归一化与网关统计器。
 - `pasagent.hub.example.json`：可直接复制修改的示例配置。
 - `tests/test_hub_core.py`：中枢契约、权限、上下文、计划、记忆、MCP 和运行时集成测试。
+- `tests/test_relay_gateway.py`：重试、fallback、限流、流式首包前容错、工具副作用保护、令牌统计与 CLI 配置测试。
 
 ## 六、配置与使用示例
 
@@ -134,6 +136,7 @@ python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --list-tools
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --health
 python -X utf8 src\pasagent_hub.py --config pasagent.hub.json --prompt "检查工作区状态"
 python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.json --check
+python -X utf8 src\relay_server.py --providers local,deepseek --hub-config pasagent.hub.json --fallback deepseek/deepseek-chat --max-retries 2 --rate-limit-rpm 60 --check
 ```
 
 交互模式中输入 `/health` 查看连接器健康状态，输入 `/reload` 重新读取配置文件、重建连接器与工具注册表并关闭旧连接。
@@ -160,6 +163,7 @@ python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.j
 - 在 `providers.py` 中声明能力与预设，不修改 Agent 主循环。
 - 结构化输出、多模态拦截和工具调用走统一适配层。
 - 中转站与本地智能体使用同一套 Provider 预设。
+- 经由中转站调用时，自动获得超时重试、fallback、限流与令牌统计能力，无需在 provider 适配中重复实现。
 
 新增界面时，应满足：
 
@@ -171,4 +175,4 @@ python -X utf8 src\relay_server.py --providers local --hub-config pasagent.hub.j
 
 当前不包含多租户、任务队列、沙箱隔离、自动摘要模型、子智能体和可视化界面。这些都在后续阶段按契约扩展，不在主循环里堆条件分支。
 
-第二阶段已把 Hub 能力清单接进 HTTP 中转站，补齐 Streamable HTTP MCP（JSON/SSE 响应）、连接器健康检查与配置热重载。下一步优先补：一是模型网关的多模型 fallback、超时重试、限流与令牌统计；二是进入第三阶段安全与可靠执行，补工作区外写入二次确认、命令白名单、检查点与回滚；三是把权限审批接到交互式 CLI 和未来的 Web 控制台。
+第二阶段已完成 Hub 能力清单接入 HTTP 中转站、Streamable HTTP MCP（JSON/SSE 响应）、连接器健康检查与配置热重载，以及模型网关的多模型 fallback、超时重试、限流与令牌统计。下一步优先进入第三阶段安全与可靠执行：补工作区外写入二次确认、命令白名单、检查点与回滚，并把权限审批接到交互式 CLI 和未来的 Web 控制台；随后扩展第四阶段的任务编排与多智能体。

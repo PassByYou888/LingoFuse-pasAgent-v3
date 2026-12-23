@@ -136,9 +136,29 @@ python -X utf8 src/relay_server.py --providers local --hub-config pasagent.hub.j
 
 可选地用 `--server-api-key` 或 `PASAGENT_RELAY_API_KEY` 保护 `/v1` 接口；请求需带 `Authorization: Bearer <key>` 或 `X-API-Key`。服务默认只监听本机回环地址，不会打印或记录密钥。
 
+### 6.1 重试、fallback、限流与令牌统计
+
+中转站内置模型网关韧性层（`src/relay_gateway.py`），可用命令行或环境变量配置：
+
+```powershell
+python -X utf8 src/relay_server.py --providers local,deepseek --default-provider local `
+  --fallback deepseek/deepseek-chat,local/qwen3-vl-4b-instruct `
+  --max-retries 2 --retry-backoff-ms 200 --rate-limit-rpm 60 --port 19100
+```
+
+- `--fallback`：逗号分隔的备用模型路由，按顺序尝试；支持 `provider/model` 与 `provider:model`。对应环境变量 `PASAGENT_RELAY_FALLBACKS`。
+- `--max-retries`：上游超时、连接失败、HTTP 408/409/425/429/500/502/503/504 时的重试次数，默认 2（总尝试 1+重试次数）；HTTP 400/401 等客户端错误不重试。对应 `PASAGENT_RELAY_MAX_RETRIES`。
+- `--retry-backoff-ms`：指数退避基准毫秒，默认 200，上限 2000；对应 `PASAGENT_RELAY_RETRY_BACKOFF_MS`。
+- `--rate-limit-rpm`：每个 provider 的滑动窗口限流（每分钟最多上游请求数），0 表示关闭；触发时返回 HTTP 429、错误码 `rate_limited` 和 `retry_after` 秒数。对应 `PASAGENT_RELAY_RATE_LIMIT_RPM`。
+
+fallback 触发条件包括上游连接/超时/5xx、provider 未配置、无可用模型、图片路由到不支持视觉的模型、本地限流和严格结构化输出不合法。已经执行过服务端 MCP 工具后若上游再失败，会返回 `upstream_error_after_tools` 或 `structured_output_invalid_after_tools`，不会切换到备用模型重复执行工具副作用。流式透传会在发送响应头前预取首个事件，因此首包前的失败仍可重试或 fallback；首包发出后中途断流只记录错误并终止当前 SSE。
+
+统计覆盖请求总数/成功/失败、每个 provider 的尝试次数、错误、重试、限流、平均延迟、令牌用量与最近错误。`/health`、`status()` 返回 `gateway` 配置摘要与 `stats` 快照；`GET /v1/stats` 返回完整的 `pasagent.gateway_stats` 对象。响应中的 `pasagent.gateway` 字段标记 `fallback_used`、`fallback_index`、`fallback_from` 与本次请求的 `attempts`，便于客户端确认实际命中的模型。
+
 ## 7. 中转站接口
 
-- `GET /health`：服务、provider、MCP 状态与能力摘要；启用 `--hub-config` 时附带 `hub` 能力清单与连接器诊断。
+- `GET /health`：服务、provider、MCP 状态与能力摘要；启用 `--hub-config` 时附带 `hub` 能力清单与连接器诊断；包含 `gateway` 配置摘要与 `stats` 统计快照。
+- `GET /v1/stats`：模型网关统计，包含请求计数、重试、fallback、限流、各 provider 延迟与令牌用量，`object` 为 `pasagent.gateway_stats`。
 - `GET /v1/models`：列出各 provider 的模型，模型 ID 使用 `provider/model` 形式，并附带能力字段。
 - `GET /v1/capabilities`：列出 provider 配置与视觉、tools、结构化输出、MCP 能力；启用 Hub 时附带 `hub` 清单、连接器语言/传输/风险等级和已注册工具。
 - `POST /v1/chat/completions`：支持普通 JSON、SSE 流式、多模态图片、结构化输出、客户端 tools、服务端 MCP 工具循环。
@@ -180,13 +200,14 @@ MCP 与智能体循环：
 - 如果模型返回的工具调用属于客户端自带的 `tools`，中转站不执行，而是把 `tool_calls` 原样返回给客户端，保持标准 OpenAI 工具调用流程。
 - 请求带 `response_format` 时，`pasagent_mcp` 默认关闭，避免结构化输出与工具调用互相竞争；需要二者同时使用时，在请求里显式传 `"pasagent_mcp": true`。
 - 可以用 `"pasagent_mcp": false` 关闭 MCP 注入，或用 `"pasagent_agent_loop": false` 只注入工具 schema 但不执行服务端工具循环。
-- 非流式响应和流式最终块会附带 `pasagent` 字段，包含 provider、上游模型、能力、MCP 状态、工具轨迹与结构化校验结果，便于排查。
+- 非流式响应和流式最终块会附带 `pasagent` 字段，包含 provider、上游模型、能力、MCP 状态、工具轨迹、结构化校验结果与 `gateway`（fallback/attempts），便于排查；有 `usage` 时同时返回令牌用量。
 
 ## 9. 实测记录与边界
 
 2026-12-23 在本地 GPU 环境配合 LM Studio 的实测：
 
 - 统一 provider 与中转站单元测试共 16 项全部通过，覆盖 provider 解析、DeepSeek 能力与结构化降级、本地 provider 模型路由、多模态能力拦截、MCP 注入与工具循环、HTTP 健康检查、模型列表与流式输出。
+- 2026-12-23 网关韧性补充测试 13 项加入后，全量单元测试 49 项全部通过；新增覆盖超时/503 重试与退避、fallback 成功与视觉能力回退、每 provider 限流 429、流式首包前重试与 fallback、MCP 工具执行后不再 fallback、令牌统计与 `/v1/stats`、CLI 参数解析。
 - 本地模型 `qwen3-vl-4b-instruct`：`local_agent.py` 文本工具调用计算 `123*45+7` 得到 `5542`；图片加工具调用识别 `PASAGENT 2026` 并计算 `2026*2=4052`。
 - 本地模型 `qwen3-vl-4b-instruct`：`local_agent.py --response-format json_object` 正常返回 `{"answer": 42}`，`structured_ok=true`。
 - HTTP 中转站：`/health`、`/v1/models`、普通对话、SSE 流式、图片请求与结构化输出均在本地真实模型上跑通。
@@ -200,4 +221,6 @@ MCP 与智能体循环：
 - LM Studio 报 `response_format.type must be json_schema or text`：本地 provider 已自动把 `json_object` 包装成 `json_schema`；若是自定义 provider，请直接传 `json_schema`。
 - 模型该调 MCP 工具却没调：确认中转站日志或 `/health` 中 MCP 已连接，且工具已注册；结构化输出请求需要显式 `pasagent_mcp: true`。
 - 客户端自己的工具调用没有执行：这是预期行为；中转站只执行自己持有的 MCP 工具，客户端 tools 原样返回给客户端执行。
+- 请求返回 `rate_limited`：当前 provider 的本地滑动窗口限流已满，按 `retry_after` 重试、提高 `--rate-limit-rpm`、配置 `--fallback` 或关闭限流。
+- 不知道请求最终用了哪个模型：查看 200 响应中的 `pasagent.gateway` 或流式最终块的 `pasagent`；汇总统计看 `GET /v1/stats`。
 - 端口被占用：换 `--port`；或用 `--server-api-key` 保护接口后放在内网。

@@ -502,7 +502,7 @@ flowchart TB
 >
 > **Python 本地智能体核心**：`src/local_agent.py` + `src/agent_tools.py` 直接使用 Python 驱动本地 OpenAI 兼容后端，并由 `src/providers.py` 统一接入 `local`、`deepseek`、`openai` 与自定义端点；支持多步智能体循环、内置工具、多模态图片输入、结构化输出、多轮会话持久化与 MCP/Pascal 工具桥。使用说明与实测记录见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)。
 >
-> **pasAgent HTTP 中转站**：`src/relay_server.py` 对客户端保持与本地模型服务一致的 OpenAI 兼容协议，上游可同时接本地模型、DeepSeek、OpenAI 与自定义端点，支持结构化输出、多模态图片、客户端 tools 透传与服务端 MCP 工具循环；可通过 `--hub-config` 接入应用中枢的完整连接器、权限策略与能力清单；说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)。
+> **pasAgent HTTP 中转站**：`src/relay_server.py` 对客户端保持与本地模型服务一致的 OpenAI 兼容协议，上游可同时接本地模型、DeepSeek、OpenAI 与自定义端点，支持结构化输出、多模态图片、客户端 tools 透传、服务端 MCP 工具循环，以及超时重试、多模型 fallback、按 provider 限流与令牌统计（`/v1/stats`）；可通过 `--hub-config` 接入应用中枢的完整连接器、权限策略与能力清单；说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)。
 
 > **pasAgent 应用中枢**：`src/pasagent_hub.py` + `src/hub_runtime.py` 把模型、工具、权限审计、项目规则、长期记忆、计划清单、LingoFuse 语言桥和通用 MCP 连接器（stdio 与 Streamable HTTP，支持 JSON/SSE 响应）组装为可配置的应用中枢，提供 `--health` 连接器健康检查与 `/reload` 配置热重载；通过 `ConnectorDescriptor` 与 `CapabilityManifest` 支持未来扩展几十种编程语言而不改主循环。架构规划与扩展契约见 [`src/Hub_Architecture_Guide.md`](src/Hub_Architecture_Guide.md)，示例配置见 [`pasagent.hub.example.json`](pasagent.hub.example.json)。
 
@@ -569,7 +569,7 @@ if not LLM.Generate('5 加 7 等于几？', '', sid, err) then Exit;
 
 **[`local_agent`](src/local_agent.py)**：🧠 **Python 本地智能体核心**（统一 provider、多步工具循环、多模态图片、结构化输出、会话持久化、MCP 工具桥）；把本地大模型当作中枢智能体应用核心的你（使用说明见 [`src/Agent_Core_Guide.md`](src/Agent_Core_Guide.md)）。
 
-**[`relay_server`](src/relay_server.py)**：🔀 **pasAgent HTTP 中转站**（对客户端统一协议，可接本地模型、DeepSeek、OpenAI，支持结构化输出、多模态与 MCP 工具循环）；需要统一模型中转与多 provider 路由的你（使用说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)）。
+**[`relay_server`](src/relay_server.py)**：🔀 **pasAgent HTTP 中转站**（对客户端统一协议，可接本地模型、DeepSeek、OpenAI，支持结构化输出、多模态、MCP 工具循环，以及超时重试、fallback、限流与令牌统计）；需要统一模型中转与多 provider 路由的你（使用说明见 [`src/Relay_Server_Guide.md`](src/Relay_Server_Guide.md)）。
 
 ### 开发工具
 
@@ -677,7 +677,7 @@ flowchart TB
 
 **[src/Agent_Core_Guide.md](src/Agent_Core_Guide.md)**：🧠 **Python 本地智能体核心指南**（统一 provider、DeepSeek/OpenAI 接入、多步工具调用、多模态图片输入、结构化输出、会话持久化与 MCP 工具桥）。
 
-**[src/Relay_Server_Guide.md](src/Relay_Server_Guide.md)**：🔀 **pasAgent HTTP 中转站指南**（统一协议、多 provider 路由、能力查询、结构化输出兼容、多模态、客户端 tools 与服务端 MCP 工具循环）。
+**[src/Relay_Server_Guide.md](src/Relay_Server_Guide.md)**：🔀 **pasAgent HTTP 中转站指南**（统一协议、多 provider 路由、能力查询、结构化输出兼容、多模态、客户端 tools、服务端 MCP 工具循环、重试/fallback/限流/令牌统计）。
 
 **[src/Hub_Architecture_Guide.md](src/Hub_Architecture_Guide.md)**：🧭 **pasAgent 应用中枢架构与扩展契约**（权限审计、上下文记忆、计划工具、通用 MCP、LingoFuse 多语言连接器与分期路线图）。
 
