@@ -1,10 +1,55 @@
 # pasAgent v3 — Pascal Client for Z-AgentHub
 
+简体中文 | [English](readme_en.md)
+
 > **开发理念：以人类为中心，借助 AI 的力量。** 离开 AI 之后，人类仍然可以依靠源码、文档和常规工程流程接手并继续开发。
 
 **LingoFuse-pasAgent-v3 是 Z-AgentHub 的 Pascal 官方客户端与工具提供者示例，不再内置 Python LLM/Agent 服务。**
 
 所有智能体能力——本地/远程模型、多模态输入、结构化输出、会话、任务编排、MCP 与鉴权——统一由 [Z-AgentHub](https://github.com/PassByYou888/Z-AgentHub) 提供。Pascal 侧只负责 LingoFuse 客户端调用、桌面交互和原生工具暴露，因此不需要复制 Python 服务运行时，也不依赖 Python 解释器。
+
+---
+
+<!-- z-agenthub-language-fit-start -->
+
+## Pascal v3：桌面外壳与同一个 Agent 运行时共存
+
+基于本客户端的 Lazarus 桌面工具应该保持原生、响应及时，而不是在按钮后面塞一份复制来的 Python 服务。Pascal v3 把窗口、用户交互和原生工具暴露留在 Object Pascal 里，Agent 循环交给 Z-AgentHub。
+
+### 桌面交互如何不阻塞 UI 线程
+
+```mermaid
+flowchart LR
+    UI["Lazarus 桌面外壳"] --> Client["TZAgentHubClient"]
+    Client -->|"ipc:z_agenthub"| Hub["Z-AgentHub"]
+    Hub --> Task["任务队列与工具"]
+    Task --> Event["任务事件与结果"]
+    Event --> Client
+    Client --> Refresh["刷新界面或交人复核"]
+    Hub --> Session["与其他客户端共享会话"]
+```
+
+### 桌面与 Agent 代码搅在一起会出什么问题
+
+- 把 LLM 运行时塞进应用，会多出一个进程、一套安装程序和一整套要维护的凭据。
+- 长任务和界面共用主线程会卡死窗口；窗口一关，会话状态也没了。
+- 只服务桌面的集成会把有用的工具与 Web、后端和其他语言客户端隔开。
+
+### v3 客户端让哪些事情变干净
+
+- LCL/VCL 外壳保持响应，长任务交给 Z-AgentHub；通过类型化客户端轮询或等待任务事件，而不是阻塞界面。
+- 使用 TZAgentHubClient 和仓库自带的 Pascal 示例，不需要本地 Python 解释器。
+- 与其他客户端共享会话和原生工具，桌面操作员和 Web 看板基于同一份 Agent 状态工作。
+
+### 桌面场景：旧习惯与 v3 模式
+
+| 桌面场景 | 旧习惯 | v3 模式 |
+| --- | --- | --- |
+| 启动长任务 | 界面卡住等待 | 提交任务并处理事件 |
+| 读取结果 | 从日志里拷文本 | 在会话里读类型化响应 |
+| 暴露按钮能力 | 只做桌面脚本 | 原生 LingoFuse 工具 |
+
+模型、会话和编排由 Z-AgentHub 提供；本仓库提供 Pascal 客户端、Pascal 示例和工具提供者。Pascal 守住用户体验，Hub 守住 Agent 循环。
 
 ---
 
