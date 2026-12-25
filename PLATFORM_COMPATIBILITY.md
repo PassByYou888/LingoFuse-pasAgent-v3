@@ -16,7 +16,7 @@ Pascal v3 客户端与原生工具提供者仓库；智能体运行时、多模�
 
 - Lazarus / Free Pascal
 - LingoFuse 原生动态库（随平台提供）
-- `zCore` 子模块（`Z.Json` 等基础单元）
+- 仓库内置的完整 `zCore/` 源码（`Z.Json` 等基础单元，无需子模块）
 - 正在运行的 Z-AgentHub LingoFuse 服务端
 
 ## 验证命令

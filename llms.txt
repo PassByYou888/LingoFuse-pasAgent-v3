@@ -28,7 +28,7 @@
 - `src/pascal_agent_api.*`: Pascal arithmetic tool-provider example.
 - `src/pascal_agent_service.*`: tool-provider beacon example.
 - `src/CreateHealthCheck/`: native LCL tool-provider example.
-- `zCore/`: Pascal base library submodule.
+- `zCore/`: bundled complete Pascal base library source (vendored in-repo, no submodule).
 
 ## Cross-language peers
 
