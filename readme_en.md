@@ -228,3 +228,11 @@ Sessions and tasks created by any client live in the same Z-AgentHub instance an
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+<!-- ZMODELS:START -->
+## Available Models (ModelScope PassByYou888)
+
+The local models used by this project are hosted by [PassByYou888](https://www.modelscope.cn/organization/PassByYou888) on ModelScope (18 applicable models). See [MODELS.md](MODELS.md) for each model's role in this project, upstream origin, license and download command. Web archive: [zpascal.net/models.html](https://zpascal.net/models.html).
+
+Applicable models: `qwen3-4b-instruct-2507-gguf`, `nomic-embed-text-v1.5-gguf`, `bge-m3-gguf`, `qwen3-embedding-0.6b-gguf`, `qwen3-8b-gguf`, `qwen3-0.6b-gguf`, `qwen2.5-coder-7b-instruct-gguf`, `dolphin-cn-dialect-base`, `dolphin-small`, `tele-speech-asr1.0-base`, `seaco-paraformer-large`, `belle-whisper-large-v3-turbo-zh-ct2`, `m2m100-418m-ct2-int8`, `m2m100-1.2b-ct2-int8`, `opus-mt-ja-zh-ct2-int8`, `opus-mt-zh-ja-ct2`, `opus-mt-zh-de-ct2`, `opus-mt-de-zh-ct2`
+<!-- ZMODELS:END -->
