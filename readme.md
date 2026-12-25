@@ -155,7 +155,7 @@ end;
 
 - Lazarus / Free Pascal（使用 `lazbuild` 或 Lazarus IDE）
 - 已随系统安装或位于 `PATH` 的 `LingoFuse64.dll` / `liblingofuse.so` / `liblingofuse.dylib`
-- 本仓库 `src` 与 `zCore` 子模块已检出
+- 本仓库 `src` 与内置的 `zCore/` 源码已就绪（无需子模块）
 
 ### 3. 编译并运行互通探针
 
@@ -202,7 +202,7 @@ lazbuild src\pasagent_hub_probe.lpi
 | `src/pascal_agent_service.lpr/.lpi` | Pascal 工具服务信标示例 |
 | `src/CreateHealthCheck/` | 原生 LCL 工具提供者示例 |
 | `src/lingofuse_*.pas` | LingoFuse Pascal 绑定辅助单元 |
-| `zCore/` | 公共 Pascal 基础库子模块 |
+| `zCore/` | 内置的公共 Pascal 基础库完整源码（无需子模块） |
 
 ---
 
@@ -242,11 +242,3 @@ MIT，见 [LICENSE](LICENSE)。
 - **专利与标准**：如涉及编解码、算法、模型或行业标准，仓库许可不授予专利许可，商业分发前自行做 FTO/专利评估。
 - **无担保**：软件按“现状”提供，不附带适销性、特定用途适用性或不侵权担保，使用风险自担。
 - **结论**：如不能接受上述任一残余风险，请先替换相关组件、取得授权或停止使用/分发。
-
-<!-- ZMODELS:START -->
-## 可用大模型（ModelScope PassByYou888）
-
-本项目的本地大模型由 [PassByYou888](https://www.modelscope.cn/organization/PassByYou888) 托管在 ModelScope，共 18 个适用模型；每个模型在本项目中的作用、原始发源地（上游）、许可与下载命令见 [MODELS.md](MODELS.md)，网站存档见 [zpascal.net/models.html](https://zpascal.net/models.html)。
-
-适用模型：`qwen3-4b-instruct-2507-gguf`、`nomic-embed-text-v1.5-gguf`、`bge-m3-gguf`、`qwen3-embedding-0.6b-gguf`、`qwen3-8b-gguf`、`qwen3-0.6b-gguf`、`qwen2.5-coder-7b-instruct-gguf`、`dolphin-cn-dialect-base`、`dolphin-small`、`tele-speech-asr1.0-base`、`seaco-paraformer-large`、`belle-whisper-large-v3-turbo-zh-ct2`、`m2m100-418m-ct2-int8`、`m2m100-1.2b-ct2-int8`、`opus-mt-ja-zh-ct2-int8`、`opus-mt-zh-ja-ct2`、`opus-mt-zh-de-ct2`、`opus-mt-de-zh-ct2`
-<!-- ZMODELS:END -->
